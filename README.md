@@ -163,7 +163,7 @@ raise JD alignment and the comparison ranking.
 
 | Layer | Technology |
 |---|---|
-| Frontend and server | Streamlit 1.52 (pinned; see docs/SETUP.md §8) |
+| Frontend and server | Streamlit 1.54 (pinned; see docs/SETUP.md §8) |
 | AI | Google Gemini 3.8 Flash, 3.7 Flash fallback (`google-genai`), pydantic-validated JSON |
 | Database | SQLAlchemy 2.0 on Postgres 17 (deployed) or SQLite (local), Alembic migrations |
 | Load balancing | HAProxy 3.2, three app replicas, Docker Compose |

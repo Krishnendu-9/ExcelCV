@@ -3014,6 +3014,13 @@ body.cvb-reset-open .st-key-cvb-reset-float-native {{
   z-index:2;
   clear:both;
 }}
+/* Newer Streamlit wraps a heading's content in a <span>; give it the heading's layout so
+   the icon keeps its gap. */
+.cvb-rail-heading > span:has(> .cvb-rail-heading-icon) {{
+  display:flex;
+  align-items:center;
+  gap:10px;
+}}
 .cvb-rail-divider {{
   border-top:1px solid {rail_divider};
   margin:16px 0 16px;

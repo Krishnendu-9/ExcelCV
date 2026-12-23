@@ -251,7 +251,10 @@ def render_settings_page() -> None:
             align-items: center;
             gap: 0.45rem;
         }
-        [data-testid="stAppViewContainer"] .settings-main-head .landing-clean-title {
+        /* Newer Streamlit wraps a heading's content in a <span>; lay that out the same
+           way so the icon keeps its gap. */
+        [data-testid="stAppViewContainer"] .settings-main-head .landing-clean-title,
+        [data-testid="stAppViewContainer"] .settings-main-head .landing-clean-title > span {
             display: inline-flex;
             align-items: center;
             gap: 0.6rem;

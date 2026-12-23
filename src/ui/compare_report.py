@@ -584,7 +584,7 @@ def render_compare_report_page() -> None:
     st.markdown(
         """
         <div class="compare-report-hero">
-            <h1 class="compare-report-hero__title">Ranked <span>comparison</span></h1>
+            <h1 class="compare-report-hero__title">Ranked <span class="hero-accent">comparison</span></h1>
             <p class="compare-report-hero__subtitle">Resumes ranked by final score, then by issue count. Use this view to shortlist the strongest candidate against the same job description.</p>
         </div>
         """,

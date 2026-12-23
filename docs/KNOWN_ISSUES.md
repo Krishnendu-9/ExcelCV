@@ -16,6 +16,7 @@ the design. Read this before deploying ExcelCV anywhere other than your own mach
 | 9 | The Gemini SDK had reached end of life | Fixed |
 | 10 | Hidden text in a resume was scored and sent to the model | Fixed (flagged and left out) |
 | 11 | A replica restart drops the browser sessions it held | Inherent to Streamlit |
+| 12 | Pillow is held below 13, which fixes 42 advisories | Open; advisories not reachable |
 
 ---
 
@@ -273,3 +274,24 @@ What survives: anything saved (analyses, comparisons, CVs) is in the database, a
 is lost: unsaved work in that tab. A rolling deploy therefore costs users their unsaved
 edits; draining a replica before stopping it (HAProxy `set server … state drain`, then
 waiting for its sessions to end) avoids most of it.
+
+## 12. Pillow is held below 13, which fixes 42 advisories
+
+**Status: open. The advisories are not reachable from this app.**
+
+Pillow 12.3 has 42 advisories fixed in 13.0, in how it reads, writes and filters images
+and fonts (MPO, DCX, FlashPix, TIFF, WMF, TarIO, bitmap fonts and others). Pillow is here only because Streamlit and reportlab depend on it, and
+Streamlit requires `pillow<13` up to 1.66.0. No code in this app opens an image or a font
+file: uploads are PDF, DOCX or the builder's JSON backup, and nothing passes them to Pillow. So the
+advisories are listed, with this reason, in `.github/pip-audit-ignore.txt`.
+
+Streamlit itself moved from 1.52 to 1.54 on December 23, 2026, which fixed its two
+advisories (a Windows-only SSRF and a weak cache hash). Three CSS rules needed changing for
+1.54, because it wraps a heading's content in an extra `<span>` and renders a widget's
+help icon as a `<button>`.
+
+**To close this:** upgrade Streamlit to 1.66.1 or later, which allows Pillow 13, then delete
+the Pillow block from the ignore list. Tried with 1.69 on the same date: the test suite
+passed, but the file uploader is redesigned (a compact button instead of the drop zone)
+and the builder's live preview loses the CV header, so the CSS needs porting. Compare
+`scripts/ui_check.py` screenshots before and after.

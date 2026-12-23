@@ -1125,7 +1125,7 @@ def render_upload_page(compare_mode: bool = False) -> None:
             st.markdown(
                 """
                 <div class="hero-copy">
-                    <h1 class="hero-title">Is your resume <span>good enough?</span></h1>
+                    <h1 class="hero-title">Is your resume <span class="hero-accent">good enough?</span></h1>
                     <p class="hero-subtitle">Drop your resume, paste the job description, and get an explainable ATS score in seconds.</p>
                     <div class="hero-chip-row">
                         <span class="hero-chip">&#10003; 100% free</span>

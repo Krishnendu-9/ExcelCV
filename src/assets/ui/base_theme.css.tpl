@@ -168,6 +168,20 @@
                 color: var(--button-text) !important;
                 border-color: var(--button-hover-border) !important;
             }}
+            /* A widget's help "?" icon. Newer Streamlit renders it as a <button>, which the
+               rules above and the uploader's button rules would turn into a full-size grey
+               button; keep it a bare icon. */
+            [data-testid="stAppViewContainer"] [data-testid="stTooltipIcon"] [data-testid="stTooltipHoverTarget"] button,
+            [data-testid="stAppViewContainer"] [data-testid="stTooltipIcon"] [data-testid="stTooltipHoverTarget"] button:hover {{
+                background: transparent !important;
+                border: none !important;
+                box-shadow: none !important;
+                padding: 0 !important;
+                min-width: 0 !important;
+                min-height: 0 !important;
+                width: auto !important;
+                height: auto !important;
+            }}
             [data-testid="stAppViewContainer"] button * {{
                 background-color: transparent !important;
                 color: var(--button-text) !important;
@@ -976,7 +990,7 @@
                 letter-spacing: -0.02em;
                 color: var(--text-primary);
             }}
-            .hero-title span {{
+            .hero-title .hero-accent {{
                 background: linear-gradient(118deg, #0f6ac9 8%, #14b8a6 92%);
                 -webkit-background-clip: text;
                 background-clip: text;
@@ -3057,7 +3071,7 @@
                 letter-spacing: -0.02em;
                 margin-bottom: 8px;
             }}
-            .hero-title span {{
+            .hero-title .hero-accent {{
                 background: linear-gradient(118deg, #0f6ac9 8%, #14b8a6 92%);
                 -webkit-background-clip: text;
                 background-clip: text;

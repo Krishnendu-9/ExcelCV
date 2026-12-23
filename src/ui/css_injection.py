@@ -1061,7 +1061,7 @@ def inject_compact_header_css() -> None:
             letter-spacing: -0.02em !important;
             color: var(--text-primary) !important;
         }
-        .compare-report-hero__title span {
+        .compare-report-hero__title .hero-accent {
             background: linear-gradient(118deg, #0f6ac9 8%, #14b8a6 92%) !important;
             -webkit-background-clip: text !important;
             background-clip: text !important;

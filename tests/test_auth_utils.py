@@ -23,6 +23,31 @@ class PasswordTests(unittest.TestCase):
         self.assertIsNotNone(auth_utils.password_problem("x" * 129))
         self.assertIsNone(auth_utils.password_problem("long enough"))
 
+    def test_every_character_counts_past_bcrypts_72_bytes(self) -> None:
+        # bcrypt alone reads 72 bytes, so these two used to hash the same.
+        base = "x" * 72
+        hashed = auth_utils.hash_password(base + "-first")
+        self.assertTrue(hashed.startswith("bcrypt-sha256$"))
+        self.assertTrue(auth_utils.verify_password(base + "-first", hashed))
+        self.assertFalse(auth_utils.verify_password(base + "-other", hashed))
+        self.assertFalse(auth_utils.verify_password(base, hashed))
+
+    def test_multibyte_passwords_at_the_length_limit(self) -> None:
+        password = "é" * 128  # 256 bytes in UTF-8
+        hashed = auth_utils.hash_password(password)
+        self.assertTrue(auth_utils.verify_password(password, hashed))
+        self.assertFalse(auth_utils.verify_password("é" * 127 + "e", hashed))
+
+    def test_old_truncating_hashes_still_verify(self) -> None:
+        import bcrypt
+
+        legacy = bcrypt.hashpw(b"CorrectHorse1", bcrypt.gensalt(rounds=4)).decode()
+        self.assertTrue(auth_utils.password_needs_rehash(legacy))
+        self.assertTrue(auth_utils.verify_password("CorrectHorse1", legacy))
+        self.assertFalse(auth_utils.verify_password("wrong-password", legacy))
+        self.assertFalse(auth_utils.password_needs_rehash(auth_utils.hash_password("pw123456")))
+        self.assertFalse(auth_utils.password_needs_rehash(auth_utils.GOOGLE_ONLY_PASSWORD))
+
 
 def _make_user(email: str = "a@example.com", password: str = "CorrectHorse1") -> dict:
     db = database.get_db()
@@ -150,6 +175,33 @@ class AuthenticateTests(TempDatabaseTestCase):
     def test_correct_and_wrong_passwords(self) -> None:
         self.assertIsNotNone(auth_utils.authenticate_user("A@Example.com", "CorrectHorse1"))
         self.assertIsNone(auth_utils.authenticate_user("a@example.com", "wrong-password"))
+
+    def test_signing_in_upgrades_an_old_hash(self) -> None:
+        import bcrypt
+
+        legacy = bcrypt.hashpw(b"Legacy-pass-1", bcrypt.gensalt(rounds=4)).decode()
+        db = database.get_db()
+        db.add(User(full_name="L", email="legacy@example.com", hashed_password=legacy))
+        db.commit()
+        db.close()
+
+        self.assertIsNone(auth_utils.authenticate_user("legacy@example.com", "wrong-pass-1"))
+        db = database.get_db()
+        try:
+            stored = db.query(User).filter(User.email == "legacy@example.com").one()
+            self.assertEqual(stored.hashed_password, legacy)  # a failed attempt changes nothing
+        finally:
+            db.close()
+
+        self.assertIsNotNone(auth_utils.authenticate_user("legacy@example.com", "Legacy-pass-1"))
+        db = database.get_db()
+        try:
+            stored = db.query(User).filter(User.email == "legacy@example.com").one()
+            self.assertTrue(stored.hashed_password.startswith("bcrypt-sha256$"))
+            self.assertTrue(auth_utils.verify_password("Legacy-pass-1", stored.hashed_password))
+        finally:
+            db.close()
+        self.assertIsNotNone(auth_utils.authenticate_user("legacy@example.com", "Legacy-pass-1"))
 
     def test_unknown_email_still_runs_bcrypt(self) -> None:
         """Otherwise a fast failure would tell an attacker which emails are registered."""

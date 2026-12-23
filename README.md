@@ -100,7 +100,8 @@ loaded back in.
 
 ### Accounts
 
-Email and password registration with bcrypt, Google OAuth 2.0, and optional persistent
+Email and password registration with bcrypt (the password is SHA-256 hashed first, so
+characters past bcrypt's 72-byte limit still count), Google OAuth 2.0, and optional persistent
 login through a server-side session that sign-out and password changes revoke on every
 device. Password reset by email. Account settings for changing email or password and
 deleting the account.

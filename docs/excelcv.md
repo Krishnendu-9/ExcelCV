@@ -222,8 +222,11 @@ Core file: `src/ui/report.py`. See [docs/report_page.md](report_page.md) for the
 See [docs/resume_builder.md](resume_builder.md) for the full reference.
 
 ## 4.6 Auth and Accounts
-- Email/password auth with bcrypt; unknown emails still pay for a bcrypt check, so response
-  time does not reveal which accounts exist.
+- Email/password auth with bcrypt, cost 12. The password is SHA-256 hashed and
+  base64-encoded first (stored with a `bcrypt-sha256$` prefix), because bcrypt reads only
+  72 bytes; older hashes without the prefix still verify and are re-hashed at the next
+  sign-in. Unknown emails still pay for a bcrypt check, so response time does not reveal
+  which accounts exist.
 - Server-side sessions: the remember-me cookie (`excelcv_session`, opt-in via
   `ENABLE_PERSISTENT_LOGIN`, which `docker-compose.yml` turns on) is a random token whose
   hash is a `UserSession` row. Sign-out deletes it; a password change, reset or account

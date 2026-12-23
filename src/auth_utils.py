@@ -24,6 +24,7 @@ Throttling
     each attempt down.
 """
 
+import base64
 import hashlib
 import json
 import logging
@@ -518,13 +519,30 @@ def bump_session_version(db, user: User) -> int:
 # ── Passwords and accounts ────────────────────────────────────────────────────
 
 
-def _to_bytes(password: str) -> bytes:
-    """Encode and truncate to bcrypt's 72-byte limit."""
+# bcrypt reads at most 72 bytes, so hashing the password directly made two passwords that
+# share their first 72 bytes interchangeable. Hashes now go through SHA-256 first (the
+# bcrypt_sha256 scheme): the base64 digest is 44 bytes with no NUL, so every character
+# counts. The prefix tells these hashes from the older ones.
+_HASH_PREFIX = "bcrypt-sha256$"
+
+
+def _prehash(password: str) -> bytes:
+    return base64.b64encode(hashlib.sha256(password.encode("utf-8")).digest())
+
+
+def _legacy_bytes(password: str) -> bytes:
+    """What hashes made before the prefix were computed from: the first 72 bytes."""
     return password.encode("utf-8")[:72]
 
 
 def hash_password(password: str) -> str:
-    return bcrypt.hashpw(_to_bytes(password), bcrypt.gensalt(rounds=12)).decode("utf-8")
+    hashed = bcrypt.hashpw(_prehash(password), bcrypt.gensalt(rounds=12))
+    return _HASH_PREFIX + hashed.decode("utf-8")
+
+
+def password_needs_rehash(hashed: str) -> bool:
+    """True for a password hash in the old, truncating format."""
+    return hashed != GOOGLE_ONLY_PASSWORD and not hashed.startswith(_HASH_PREFIX)
 
 
 # A real bcrypt hash of a random value, checked when an email is unknown so that a
@@ -534,7 +552,10 @@ _DUMMY_HASH = hash_password(secrets.token_urlsafe(16))
 
 def verify_password(plain: str, hashed: str) -> bool:
     try:
-        return bcrypt.checkpw(_to_bytes(plain), hashed.encode("utf-8"))
+        if hashed.startswith(_HASH_PREFIX):
+            stored = hashed[len(_HASH_PREFIX) :].encode("utf-8")
+            return bcrypt.checkpw(_prehash(plain), stored)
+        return bcrypt.checkpw(_legacy_bytes(plain), hashed.encode("utf-8"))
     except ValueError:  # a malformed stored hash
         _logger.warning("A stored password hash is malformed")
         return False
@@ -606,6 +627,10 @@ def authenticate_user(email: str, password: str) -> Optional[dict]:
             return None
         if not verify_password(password, user.hashed_password):
             return None
+        if password_needs_rehash(user.hashed_password):
+            # Upgrade an old, truncating hash now that the password is known.
+            user.hashed_password = hash_password(password)
+            db.commit()
         return _user_dict(user)
     finally:
         db.close()

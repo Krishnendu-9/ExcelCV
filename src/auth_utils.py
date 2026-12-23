@@ -1,12 +1,34 @@
-"""Authentication utilities for session-based auth in the Streamlit app."""
+"""Authentication: passwords, sessions, throttling and Google sign-in.
 
-import base64
+Sessions
+    A signed-in user is held in st.session_state["user"], which lives as long as the
+    browser tab's Streamlit session. With ENABLE_PERSISTENT_LOGIN=1 a remember-me cookie
+    also restores it after a reload. That cookie is a random token whose SHA-256 is a
+    row in user_sessions: signing out deletes the row, so a copied cookie stops working
+    at once. Every user has a session_version, raised on password change, password
+    reset and account deletion; revalidate_session_user() runs on every script run and
+    signs out any session or cookie issued under an older version.
+
+    The cookie is written from JavaScript, because Streamlit gives a script no way to set
+    response headers, so it cannot be HttpOnly. SameSite=Strict, Secure on HTTPS, the
+    server-side record and the strict Content-Security-Policy the load balancer sends
+    (deploy/haproxy.cfg) are what protect it instead.
+
+Throttling
+    Counters live in the database (src/rate_limit.py), so every app process behind the
+    load balancer shares them, and they are keyed on the client address from
+    src/client_identity.py, which a client cannot choose. Sign-in has a hard limit per
+    client and per account-and-client pair. There is deliberately no hard lock per
+    account alone: anyone who knows an address could use it to lock the owner out
+    (docs/KNOWN_ISSUES.md §1). Failures against one account from many clients only slow
+    each attempt down.
+"""
+
 import hashlib
-import hmac
 import json
+import logging
 import os
 import secrets
-import threading
 import time
 from datetime import datetime, timedelta, timezone
 from http.cookies import SimpleCookie
@@ -18,140 +40,169 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from src import config as _app_config  # Also ensures .env is loaded.
-from src.database import PasswordResetToken, User, get_db
+from src import rate_limit
+from src.client_identity import client_ip
+from src.database import PasswordResetToken, User, UserSession, get_db
 from src.oauth_utils import build_google_auth_url, create_oauth_state_token, new_oauth_nonce
+
+_logger = logging.getLogger(__name__)
 
 _SESSION_SECONDS = 3 * 24 * 3600  # 3 days
 _COOKIE_NAME = "excelcv_session"
+GOOGLE_ONLY_PASSWORD = "GOOGLE_OAUTH"
 
 
-def _env_int(name: str, default: int, minimum: int) -> int:
-    try:
-        value = int(str(os.environ.get(name, str(default))).strip() or str(default))
-    except Exception:
-        value = default
-    return max(minimum, value)
+_LOGIN_WINDOW_SECONDS = _app_config.env_int("AUTH_LOGIN_WINDOW_SECONDS", 900, 60)
+# Failures for one account from one client before that pair is refused for the window.
+_LOGIN_MAX_ATTEMPTS = _app_config.env_int("AUTH_LOGIN_MAX_ATTEMPTS", 5, 1)
+# Failures from one client across all accounts (credential stuffing).
+_LOGIN_CLIENT_MAX_ATTEMPTS = _app_config.env_int("AUTH_LOGIN_CLIENT_MAX_ATTEMPTS", 30, 1)
+# Failures for one account from all clients before each further attempt is slowed down.
+_LOGIN_ACCOUNT_SLOWDOWN_AFTER = _app_config.env_int("AUTH_LOGIN_ACCOUNT_SLOWDOWN_AFTER", 20, 1)
+_LOGIN_SLOWDOWN_SECONDS = 2.0
+_RESET_WINDOW_SECONDS = _app_config.env_int("AUTH_RESET_WINDOW_SECONDS", 1800, 60)
+_RESET_MAX_ATTEMPTS = _app_config.env_int("AUTH_RESET_MAX_ATTEMPTS", 3, 1)
+_RESET_CLIENT_MAX_ATTEMPTS = _app_config.env_int("AUTH_RESET_CLIENT_MAX_ATTEMPTS", 10, 1)
+# Reset emails to one address from all clients: stops anyone flooding an inbox. Higher
+# than the per-client limit so a single attacker cannot use it to block the owner.
+_RESET_ACCOUNT_MAX_EMAILS = _app_config.env_int("AUTH_RESET_ACCOUNT_MAX_EMAILS", 10, 1)
+_SIGNUP_WINDOW_SECONDS = 3600
+_SIGNUP_MAX_PER_CLIENT = _app_config.env_int("AUTH_SIGNUP_MAX_PER_HOUR", 5, 1)
 
-
-_LOGIN_WINDOW_SECONDS = _env_int("AUTH_LOGIN_WINDOW_SECONDS", 600, 60)
-_LOGIN_MAX_ATTEMPTS = _env_int("AUTH_LOGIN_MAX_ATTEMPTS", 5, 1)
-_LOGIN_LOCK_SECONDS = _env_int("AUTH_LOGIN_LOCK_SECONDS", 900, 60)
-_RESET_WINDOW_SECONDS = _env_int("AUTH_RESET_WINDOW_SECONDS", 1800, 60)
-_RESET_MAX_ATTEMPTS = _env_int("AUTH_RESET_MAX_ATTEMPTS", 3, 1)
-
-_THROTTLE_LOCK = threading.Lock()
-_LOGIN_FAILURES: dict[str, list[float]] = {}
-_LOGIN_LOCK_UNTIL: dict[str, float] = {}
-_RESET_REQUESTS: dict[str, list[float]] = {}
+MIN_PASSWORD_LENGTH = 8
+MAX_PASSWORD_LENGTH = 128
 
 
 def _normalized_email(email: str) -> str:
     return (email or "").strip().lower()
 
 
+def email_rate_limit_keys(email: str) -> tuple[list[str], list[str]]:
+    """The rate-limit keys that name *email*: whole keys, and prefixes of keys that add a
+    client address. Deleting an account deletes these too (the privacy policy says so)."""
+    e = _normalized_email(email)
+    return (
+        [f"login:email:{e}", f"reset:email:{e}"],
+        [f"login:email+client:{e}|", f"reset:email+client:{e}|"],
+    )
+
+
 def _client_fingerprint() -> str:
-    """Best-effort client fingerprint for per-client throttling."""
-    try:
-        headers = getattr(st.context, "headers", {}) or {}
-        for header in ("CF-Connecting-IP", "True-Client-IP", "X-Real-IP"):
-            value = str(headers.get(header, "")).strip()
-            if value:
-                return value
-        forwarded = str(headers.get("X-Forwarded-For", "")).strip()
-        if forwarded:
-            return forwarded.split(",")[0].strip()
-    except Exception:
-        pass
-    try:
-        guest_id = str(st.session_state.get("guest_session_id", "")).strip()
-        if guest_id:
-            return f"guest:{guest_id}"
-    except Exception:
-        pass
-    return "unknown-client"
+    """The client address used as the throttling key (see src/client_identity.py)."""
+    return client_ip()
 
 
-def _login_throttle_keys(email: str) -> list[str]:
+def _login_limits(email: str) -> list[tuple[str, rate_limit.Limit]]:
     email_key = _normalized_email(email)
     client_key = _client_fingerprint()
-    keys: list[str] = [f"client:{client_key}"]
+    limits = [
+        (
+            f"login:client:{client_key}",
+            rate_limit.Limit(_LOGIN_CLIENT_MAX_ATTEMPTS, _LOGIN_WINDOW_SECONDS),
+        ),
+    ]
     if email_key:
-        keys.append(f"email:{email_key}")
-        keys.append(f"email+client:{email_key}|{client_key}")
-    return keys
+        limits.append(
+            (
+                f"login:email+client:{email_key}|{client_key}",
+                rate_limit.Limit(_LOGIN_MAX_ATTEMPTS, _LOGIN_WINDOW_SECONDS),
+            )
+        )
+    return limits
 
 
-def _reset_throttle_keys(email: str) -> list[str]:
+def _login_account_key(email: str) -> str:
+    return f"login:email:{_normalized_email(email)}"
+
+
+def _login_account_limit() -> rate_limit.Limit:
+    return rate_limit.Limit(_LOGIN_ACCOUNT_SLOWDOWN_AFTER, _LOGIN_WINDOW_SECONDS)
+
+
+def _reset_limits(email: str) -> list[tuple[str, rate_limit.Limit]]:
     email_key = _normalized_email(email)
     client_key = _client_fingerprint()
-    keys: list[str] = [f"client:{client_key}"]
+    limits = [
+        (
+            f"reset:client:{client_key}",
+            rate_limit.Limit(_RESET_CLIENT_MAX_ATTEMPTS, _RESET_WINDOW_SECONDS),
+        ),
+    ]
     if email_key:
-        keys.append(f"email:{email_key}")
-    return keys
+        limits.append(
+            (
+                f"reset:email+client:{email_key}|{client_key}",
+                rate_limit.Limit(_RESET_MAX_ATTEMPTS, _RESET_WINDOW_SECONDS),
+            )
+        )
+        limits.append(
+            (
+                f"reset:email:{email_key}",
+                rate_limit.Limit(_RESET_ACCOUNT_MAX_EMAILS, _RESET_WINDOW_SECONDS),
+            )
+        )
+    return limits
 
 
-def _prune_window(values: list[float], window_seconds: int, now_ts: float) -> list[float]:
-    return [ts for ts in values if now_ts - ts < window_seconds]
+def _peek_all(limits: list[tuple[str, rate_limit.Limit]]) -> tuple[bool, int]:
+    retry_after = 0
+    for key, limit in limits:
+        decision = rate_limit.peek(key, limit)
+        if not decision.allowed:
+            retry_after = max(retry_after, decision.retry_after)
+    return retry_after <= 0, retry_after
 
 
 def check_login_throttle(email: str) -> tuple[bool, int]:
-    """Return (allowed, retry_after_seconds) for login attempts."""
-    now_ts = time.time()
-    retry_after = 0
-    with _THROTTLE_LOCK:
-        for key in _login_throttle_keys(email):
-            lock_until = _LOGIN_LOCK_UNTIL.get(key, 0.0)
-            if lock_until > now_ts:
-                retry_after = max(retry_after, int(lock_until - now_ts))
-    return retry_after <= 0, max(0, retry_after)
+    """Return (allowed, retry_after_seconds) for a sign-in attempt.
+
+    When the account has had many failures from many clients the attempt is still
+    allowed, after a short delay, so the owner is never locked out by someone else.
+    """
+    allowed, retry_after = _peek_all(_login_limits(email))
+    if allowed and _normalized_email(email):
+        if not rate_limit.peek(_login_account_key(email), _login_account_limit()).allowed:
+            time.sleep(_LOGIN_SLOWDOWN_SECONDS)
+    return allowed, retry_after
 
 
 def record_login_failure(email: str) -> None:
-    """Record failed login and apply temporary lockout when threshold is exceeded."""
-    now_ts = time.time()
-    with _THROTTLE_LOCK:
-        for key in _login_throttle_keys(email):
-            attempts = _prune_window(_LOGIN_FAILURES.get(key, []), _LOGIN_WINDOW_SECONDS, now_ts)
-            attempts.append(now_ts)
-            _LOGIN_FAILURES[key] = attempts
-            if len(attempts) >= _LOGIN_MAX_ATTEMPTS:
-                _LOGIN_LOCK_UNTIL[key] = now_ts + _LOGIN_LOCK_SECONDS
-                _LOGIN_FAILURES[key] = []
+    """Count a failed sign-in against the client, the account-and-client pair and the account."""
+    for key, limit in _login_limits(email):
+        rate_limit.hit(key, limit)
+    if _normalized_email(email):
+        rate_limit.hit(_login_account_key(email), _login_account_limit())
 
 
 def clear_login_failures(email: str) -> None:
-    """Clear login failure counters for the supplied principal/client after successful login."""
-    with _THROTTLE_LOCK:
-        for key in _login_throttle_keys(email):
-            _LOGIN_FAILURES.pop(key, None)
-            _LOGIN_LOCK_UNTIL.pop(key, None)
+    """Forget this account-and-client pair's failures after a successful sign-in.
+
+    The per-client counter is kept on purpose: otherwise an attacker could clear it by
+    signing in to an account of their own between guesses at other accounts.
+    """
+    email_key = _normalized_email(email)
+    if email_key:
+        rate_limit.reset(f"login:email+client:{email_key}|{_client_fingerprint()}")
 
 
 def check_password_reset_throttle(email: str) -> tuple[bool, int]:
     """Return (allowed, retry_after_seconds) for forgot-password requests."""
-    now_ts = time.time()
-    retry_after = 0
-    with _THROTTLE_LOCK:
-        for key in _reset_throttle_keys(email):
-            attempts = _prune_window(_RESET_REQUESTS.get(key, []), _RESET_WINDOW_SECONDS, now_ts)
-            _RESET_REQUESTS[key] = attempts
-            if len(attempts) >= _RESET_MAX_ATTEMPTS:
-                earliest = min(attempts) if attempts else now_ts
-                retry_after = max(
-                    retry_after,
-                    int(max(0.0, _RESET_WINDOW_SECONDS - (now_ts - earliest))),
-                )
-    return retry_after <= 0, max(0, retry_after)
+    return _peek_all(_reset_limits(email))
 
 
 def record_password_reset_attempt(email: str) -> None:
     """Record a forgot-password request attempt for throttling."""
-    now_ts = time.time()
-    with _THROTTLE_LOCK:
-        for key in _reset_throttle_keys(email):
-            attempts = _prune_window(_RESET_REQUESTS.get(key, []), _RESET_WINDOW_SECONDS, now_ts)
-            attempts.append(now_ts)
-            _RESET_REQUESTS[key] = attempts
+    for key, limit in _reset_limits(email):
+        rate_limit.hit(key, limit)
+
+
+def check_signup_allowed() -> tuple[bool, int]:
+    """Count a sign-up attempt from this client; return (allowed, retry_after_seconds)."""
+    decision = rate_limit.hit(
+        f"signup:client:{_client_fingerprint()}",
+        rate_limit.Limit(_SIGNUP_MAX_PER_CLIENT, _SIGNUP_WINDOW_SECONDS),
+    )
+    return decision.allowed, decision.retry_after
 
 
 def _session_secret() -> str:
@@ -178,11 +229,6 @@ def _ensure_session_secret() -> str:
 def assert_session_secret_configured() -> None:
     """Public startup guard for auth configuration."""
     _ensure_session_secret()
-
-
-def is_persistent_login_enabled() -> bool:
-    """Return whether browser cookie-based persistent login is enabled."""
-    return _persistent_login_enabled()
 
 
 def _is_request_secure() -> bool:
@@ -318,31 +364,98 @@ def take_oauth_nonce() -> str:
     return nonce
 
 
+# ── Server-side sessions ─────────────────────────────────────────────────────
+
+
+def _token_hash(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def _user_dict(user: User) -> dict:
+    return {
+        "id": user.id,
+        "email": user.email,
+        "full_name": user.full_name,
+        "session_version": int(user.session_version or 0),
+    }
+
+
+def _as_utc(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
 def create_session_token(user_dict: dict) -> str:
-    """Return a signed token encoding user_dict with a 3-day expiry."""
-    secret = _ensure_session_secret()
-    expiry = int(time.time()) + _SESSION_SECONDS
-    raw = json.dumps({"user": user_dict, "exp": expiry}, separators=(",", ":"))
-    payload = base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
-    sig = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
-    return f"{payload}.{sig}"
+    """Record a new remember-me session for *user_dict* and return its raw token."""
+    raw = secrets.token_urlsafe(32)
+    db = get_db()
+    try:
+        db.add(
+            UserSession(
+                token_hash=_token_hash(raw),
+                user_id=str(user_dict["id"]),
+                session_version=int(user_dict.get("session_version", 0) or 0),
+                expires_at=datetime.now(timezone.utc) + timedelta(seconds=_SESSION_SECONDS),
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+    return raw
 
 
 def validate_session_token(token: str) -> Optional[dict]:
-    """Return the user dict if the token is valid and unexpired, else None."""
-    try:
-        secret = _ensure_session_secret()
-        payload, sig = token.rsplit(".", 1)
-        expected = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(sig, expected):
-            return None
-        padded = payload + "=" * (-len(payload) % 4)
-        data = json.loads(base64.urlsafe_b64decode(padded.encode()).decode())
-        if data["exp"] < int(time.time()):
-            return None
-        return data["user"]
-    except Exception:
+    """Return the user dict for a live remember-me token, else None.
+
+    Live means: the row exists and has not expired, the user still exists, and the
+    user's session_version is the one the session was issued under.
+    """
+    if not token or len(token) > 256:
         return None
+    db = get_db()
+    try:
+        record = db.get(UserSession, _token_hash(token))
+        if record is None:
+            return None
+        if _as_utc(record.expires_at) < datetime.now(timezone.utc):
+            db.delete(record)
+            db.commit()
+            return None
+        user = db.get(User, record.user_id)
+        if user is None or int(user.session_version or 0) != record.session_version:
+            db.delete(record)
+            db.commit()
+            return None
+        return _user_dict(user)
+    except Exception:
+        db.rollback()
+        _logger.exception("Could not validate a session token")
+        return None
+    finally:
+        db.close()
+
+
+def revoke_session_token(token: str) -> None:
+    """Delete the remember-me session behind *token*, if there is one."""
+    if not token:
+        return
+    db = get_db()
+    try:
+        db.query(UserSession).filter(UserSession.token_hash == _token_hash(token)).delete()
+        db.commit()
+    except Exception:
+        db.rollback()
+        _logger.exception("Could not revoke a session token")
+    finally:
+        db.close()
+
+
+def revoke_session_cookie() -> None:
+    """Revoke the remember-me session named by this request's cookie."""
+    try:
+        token = _read_request_cookie(_COOKIE_NAME)
+    except Exception:
+        token = ""
+    revoke_session_token(token)
 
 
 def restore_session_from_cookie() -> bool:
@@ -364,8 +477,45 @@ def restore_session_from_cookie() -> bool:
             st.session_state["user"] = user
             return True
     except Exception:
-        pass
+        _logger.exception("Could not restore a session from its cookie")
     return False
+
+
+def revalidate_session_user() -> bool:
+    """Sign this session out if its user was deleted or its session_version moved on.
+
+    Runs on every script run, so a password change, a password reset or an account
+    deletion elsewhere ends this session at its next interaction. Returns True when the
+    session was signed out.
+    """
+    user = st.session_state.get("user")
+    if not isinstance(user, dict) or not user.get("id"):
+        return False
+    db = get_db()
+    try:
+        current = db.get(User, str(user["id"]))
+        still_valid = current is not None and int(current.session_version or 0) == int(
+            user.get("session_version", 0) or 0
+        )
+    except Exception:
+        _logger.exception("Could not revalidate the signed-in user")
+        return False  # A database hiccup must not sign everyone out.
+    finally:
+        db.close()
+    if still_valid:
+        return False
+    logout_user()
+    return True
+
+
+def bump_session_version(db, user: User) -> int:
+    """Invalidate every existing session of *user*; the caller commits."""
+    user.session_version = int(user.session_version or 0) + 1
+    db.query(UserSession).filter(UserSession.user_id == user.id).delete()
+    return user.session_version
+
+
+# ── Passwords and accounts ────────────────────────────────────────────────────
 
 
 def _to_bytes(password: str) -> bytes:
@@ -377,30 +527,50 @@ def hash_password(password: str) -> str:
     return bcrypt.hashpw(_to_bytes(password), bcrypt.gensalt(rounds=12)).decode("utf-8")
 
 
+# A real bcrypt hash of a random value, checked when an email is unknown so that a
+# failed sign-in takes the same time whether or not the account exists.
+_DUMMY_HASH = hash_password(secrets.token_urlsafe(16))
+
+
 def verify_password(plain: str, hashed: str) -> bool:
     try:
         return bcrypt.checkpw(_to_bytes(plain), hashed.encode("utf-8"))
-    except Exception:
+    except ValueError:  # a malformed stored hash
+        _logger.warning("A stored password hash is malformed")
         return False
+
+
+def password_problem(password: str) -> Optional[str]:
+    """Return why *password* is not acceptable, or None."""
+    if len(password) < MIN_PASSWORD_LENGTH:
+        return f"Password must be at least {MIN_PASSWORD_LENGTH} characters."
+    if len(password) > MAX_PASSWORD_LENGTH:
+        return f"Password must be at most {MAX_PASSWORD_LENGTH} characters."
+    return None
 
 
 def create_user(full_name: str, email: str, password: str) -> tuple[Optional[dict], Optional[str]]:
     """Register a new user. Returns (user_dict, None) or (None, error_message)."""
+    problem = password_problem(password)
+    if problem:
+        return None, problem
+    allowed, retry_after = check_signup_allowed()
+    if not allowed:
+        minutes = max(1, retry_after // 60)
+        return None, f"Too many accounts created from this network. Try again in {minutes} min."
     db = get_db()
     try:
-        if db.query(User).filter(User.email == email.lower().strip()).first():
+        if db.query(User).filter(User.email == _normalized_email(email)).first():
             return None, "Email is already registered."
-        if len(password) < 8:
-            return None, "Password must be at least 8 characters."
         user = User(
-            full_name=full_name.strip(),
-            email=email.lower().strip(),
+            full_name=full_name.strip()[:255],
+            email=_normalized_email(email),
             hashed_password=hash_password(password),
         )
         db.add(user)
         db.commit()
         db.refresh(user)
-        return {"id": user.id, "email": user.email, "full_name": user.full_name}, None
+        return _user_dict(user), None
     finally:
         db.close()
 
@@ -409,10 +579,13 @@ def authenticate_user(email: str, password: str) -> Optional[dict]:
     """Verify credentials. Returns user dict on success, None on failure."""
     db = get_db()
     try:
-        user = db.query(User).filter(User.email == email.lower().strip()).first()
-        if not user or not verify_password(password, user.hashed_password):
+        user = db.query(User).filter(User.email == _normalized_email(email)).first()
+        if not user or user.hashed_password == GOOGLE_ONLY_PASSWORD:
+            verify_password(password, _DUMMY_HASH)
             return None
-        return {"id": user.id, "email": user.email, "full_name": user.full_name}
+        if not verify_password(password, user.hashed_password):
+            return None
+        return _user_dict(user)
     finally:
         db.close()
 
@@ -434,6 +607,11 @@ def set_session_cookie(user_dict: dict) -> None:
 
 
 def logout_user() -> None:
+    """Clear the signed-in user and every piece of per-user state from this session.
+
+    The caller revokes the remember-me cookie separately (revoke_session_cookie()),
+    because that needs the request's cookie, which an account deletion does not.
+    """
     for key in [
         "user",
         "cv_builder_data",
@@ -475,46 +653,54 @@ def logout_user() -> None:
 
 # ── Google OAuth ──────────────────────────────────────────────────────────────
 
+GOOGLE_LINK_REFUSED = (
+    "An account with this email already exists. Sign in with your password, or use "
+    "Forgot password if you don't have it."
+)
 
-def get_or_create_google_user(google_info: dict) -> Optional[dict]:
-    """Find or create a user from Google userinfo payload.
 
-    If the email already exists (password account), links the Google ID to it, but only
-    when Google reports the email as verified. Any match or account creation by email
-    requires email_verified to be True; a Google ID that is already linked does not.
-    Returns a user dict on success, None on failure.
+def get_or_create_google_user(google_info: dict) -> tuple[Optional[dict], Optional[str]]:
+    """Find or create the user for a Google sign-in. Returns (user_dict, error).
+
+    - A Google ID that is already linked signs in to its account.
+    - A verified email with no account creates a Google-only account.
+    - A verified email that belongs to a password account is refused, not linked.
+      Sign-up does not verify email ownership, so linking would hand the account, and
+      the victim's resumes, to whoever registered the address first with a password
+      they know (account pre-hijacking). The owner can still sign in with the password,
+      or reset it by email, which ends any sessions the squatter had.
+    - An unverified Google email is refused.
     """
-    google_id = google_info.get("sub", "").strip()
-    email = google_info.get("email", "").lower().strip()
-    name = google_info.get("name", "") or email.split("@")[0]
+    google_id = str(google_info.get("sub", "") or "").strip()
+    email = _normalized_email(str(google_info.get("email", "") or ""))
+    name = str(google_info.get("name", "") or "") or email.split("@")[0]
     email_verified = google_info.get("email_verified") is True
     if not google_id or not email:
-        return None
+        return None, "Google did not return an account identity. Please try again."
 
     db = get_db()
     try:
         user = db.query(User).filter(User.google_id == google_id).first()
-        if not user:
-            if not email_verified:
-                return None
-            user = db.query(User).filter(User.email == email).first()
-            if user:
-                user.google_id = google_id
-                db.commit()
-            else:
-                user = User(
-                    full_name=name,
-                    email=email,
-                    hashed_password="GOOGLE_OAUTH",
-                    google_id=google_id,
-                )
-                db.add(user)
-                db.commit()
-                db.refresh(user)
-        return {"id": user.id, "email": user.email, "full_name": user.full_name}
+        if user:
+            return _user_dict(user), None
+        if not email_verified:
+            return None, "Your Google account's email address is not verified."
+        if db.query(User).filter(User.email == email).first():
+            return None, GOOGLE_LINK_REFUSED
+        user = User(
+            full_name=name[:255],
+            email=email,
+            hashed_password=GOOGLE_ONLY_PASSWORD,
+            google_id=google_id,
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        return _user_dict(user), None
     except Exception:
         db.rollback()
-        return None
+        _logger.exception("Google sign-in could not find or create a user")
+        return None, "Could not complete Google sign-in. Please try again."
     finally:
         db.close()
 
@@ -530,43 +716,44 @@ def create_password_reset_token(email: str) -> Optional[str]:
     """
     db = get_db()
     try:
-        user = db.query(User).filter(User.email == email.lower().strip()).first()
+        user = db.query(User).filter(User.email == _normalized_email(email)).first()
         if not user:
             return None
         db.query(PasswordResetToken).filter(PasswordResetToken.user_id == user.id).delete()
         raw = secrets.token_urlsafe(32)
-        token_hash = hashlib.sha256(raw.encode()).hexdigest()
         expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
-        db.add(PasswordResetToken(user_id=user.id, token_hash=token_hash, expires_at=expires_at))
+        db.add(
+            PasswordResetToken(user_id=user.id, token_hash=_token_hash(raw), expires_at=expires_at)
+        )
         db.commit()
         return raw
     except Exception:
         db.rollback()
+        _logger.exception("Could not create a password reset token")
         return None
     finally:
         db.close()
 
 
 def use_password_reset_token(raw_token: str, new_password: str) -> tuple[bool, str]:
-    """Verify token, update password, and invalidate the token.
+    """Verify token, update password, and invalidate the token and every session.
 
     Returns (True, "") on success or (False, error_message) on failure.
     """
-    if len(new_password) < 8:
-        return False, "Password must be at least 8 characters."
+    problem = password_problem(new_password)
+    if problem:
+        return False, problem
 
     db = get_db()
     try:
-        token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
         record = (
-            db.query(PasswordResetToken).filter(PasswordResetToken.token_hash == token_hash).first()
+            db.query(PasswordResetToken)
+            .filter(PasswordResetToken.token_hash == _token_hash(raw_token))
+            .first()
         )
         if not record:
             return False, "Invalid or expired reset link. Please request a new one."
-        exp = record.expires_at
-        if exp.tzinfo is None:
-            exp = exp.replace(tzinfo=timezone.utc)
-        if exp < datetime.now(timezone.utc):
+        if _as_utc(record.expires_at) < datetime.now(timezone.utc):
             db.delete(record)
             db.commit()
             return False, "This reset link has expired. Please request a new one."
@@ -574,11 +761,13 @@ def use_password_reset_token(raw_token: str, new_password: str) -> tuple[bool, s
         if not user:
             return False, "Account not found."
         user.hashed_password = hash_password(new_password)
+        bump_session_version(db, user)
         db.delete(record)
         db.commit()
         return True, ""
     except Exception:
         db.rollback()
+        _logger.exception("Password reset failed")
         return False, "An error occurred. Please try again."
     finally:
         db.close()

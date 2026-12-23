@@ -1,34 +1,14 @@
+"""The report's insight lists (strengths, gaps, keywords, suggestions), built in code."""
+
 import unittest
 
-from src.gemini_client import (
+from src.services.analysis import (
     _derive_deterministic_insight_fallbacks,
-    _extract_balanced_json_object,
-    _load_model_json_payload,
     _merge_unique_items,
 )
 
 
-class GeminiJsonParsingTests(unittest.TestCase):
-    def test_extract_balanced_json_ignores_trailing_braces_in_text(self) -> None:
-        raw = 'Result:\n{"match_score": 84, "strengths": ["A"]}\nNote: use {} templates'
-        extracted = _extract_balanced_json_object(raw)
-        self.assertEqual(extracted, '{"match_score": 84, "strengths": ["A"]}')
-
-    def test_load_model_json_payload_accepts_trailing_commas(self) -> None:
-        raw = """```json
-{
-  "match_score": 77,
-  "strengths": ["clean layout",],
-}
-```"""
-        parsed = _load_model_json_payload(raw)
-        self.assertEqual(parsed.get("match_score"), 77)
-        self.assertEqual(parsed.get("strengths"), ["clean layout"])
-
-    def test_load_model_json_payload_returns_empty_dict_for_invalid_payload(self) -> None:
-        parsed = _load_model_json_payload("not-json-at-all")
-        self.assertEqual(parsed, {})
-
+class InsightListTests(unittest.TestCase):
     def test_merge_unique_items_preserves_order_and_dedupes(self) -> None:
         merged = _merge_unique_items(["a", "b"], ["b", "c", "a", "d"], limit=10)
         self.assertEqual(merged, ["a", "b", "c", "d"])

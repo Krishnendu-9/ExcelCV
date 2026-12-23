@@ -1,5 +1,6 @@
 """Site-wide layout components: top nav header, footer, and theme toggle."""
 
+import html
 import json
 import threading
 from datetime import datetime
@@ -9,6 +10,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from src.auth_utils import get_session_user
+from src.config import support_email
 from src.email_utils import is_email_configured, send_acknowledgement_email, send_contact_email
 from src.ui.app_utils import (
     NAV_ACTION_TO_PAGE,
@@ -16,6 +18,7 @@ from src.ui.app_utils import (
     _load_logo_data_uri,
     _nav_link_attrs,
 )
+from src.ui.callbacks import safe_callback
 
 PROTECTED_HEADER_PAGES = {"resume-builder", "my-cvs", "my-analyses", "compare-cv"}
 NAV_LABEL_TO_PAGE = {
@@ -44,11 +47,13 @@ def _nav_action_button_key(action: str) -> str:
     return f"nav_action_{normalized}"
 
 
+@safe_callback
 def _queue_nav_action(action: str) -> None:
     """Persist the most recent nav action so header highlight can update immediately."""
     st.session_state["nav_action_pending"] = str(action)
 
 
+@safe_callback
 def _open_feedback_dialog() -> None:
     """Mark the feedback modal as open and reset any prior submit state.
 
@@ -61,6 +66,7 @@ def _open_feedback_dialog() -> None:
     st.session_state.pop("feedback_sent", None)
 
 
+@safe_callback
 def _open_support_dialog() -> None:
     """Mark the support modal as open. Tears down any stale Feedback flag for
     the same mutual-exclusion reason as :func:`_open_feedback_dialog`."""
@@ -77,10 +83,11 @@ def _support_dialog() -> None:
     rule lives in base_theme.css.tpl as a global override."""
     st.session_state["support_dialog_open"] = False
     st.write("We'll get back to you as soon as possible.")
-    st.code("support@excelcv.app", language=None)
+    address = support_email()
+    st.code(address, language=None)
     st.link_button(
         "Open mail app",
-        "mailto:support@excelcv.app?subject=ExcelCV%20Support%20Request",
+        f"mailto:{address}?subject=ExcelCV%20Support%20Request",
         type="primary",
         width="stretch",
     )
@@ -119,14 +126,14 @@ def _feedback_dialog() -> None:
         elif not is_email_configured():
             st.error(
                 "We couldn't send your feedback right now. "
-                "Please email support@excelcv.app directly."
+                f"Please email {support_email()} directly."
             )
         else:
             user_name = str(user.get("full_name") or "ExcelCV user")
             user_email = str(user.get("email") or "")
             ok = send_contact_email(
                 name=user_name,
-                reply_to=user_email or "noreply@excelcv.app",
+                reply_to=user_email,
                 inquiry="Feedback",
                 subject="ExcelCV Feedback",
                 message=text,
@@ -152,7 +159,7 @@ def _feedback_dialog() -> None:
             else:
                 st.error(
                     "We couldn't send your feedback right now. "
-                    "Please email support@excelcv.app directly."
+                    f"Please email {support_email()} directly."
                 )
 
 
@@ -161,6 +168,7 @@ def _render_html_block(html: str) -> None:
     st.markdown(html, unsafe_allow_html=True)
 
 
+@safe_callback
 def _toggle_theme() -> None:
     """Flip the active theme.
 
@@ -238,6 +246,13 @@ def render_site_header(show_theme_toggle: bool = True, current_page: str = "uplo
         active_page = "compare-cv"
     elif pending_action in {item[1] for item in nav_items}:
         active_page = pending_action
+    elif pending_action == "home":
+        active_page = "upload-cv"
+    elif pending_action and pending_action not in ("give-feedback", "support"):
+        # This run's header is drawn before the click that leaves for a page outside
+        # the nav row (Settings, a footer link) is applied, so light no link at all
+        # rather than the page being left.
+        active_page = ""
 
     nav_links: List[str] = []
     for label, page_key in nav_items:
@@ -259,8 +274,24 @@ def render_site_header(show_theme_toggle: bool = True, current_page: str = "uplo
             f'class="site-nav-item{active_cls}" data-nav-action="{page_key}" style="text-decoration:none;">{label}</a>'
         )
 
+    # Below 820px the nav row is hidden and this menu holds the same links. They keep the
+    # site-nav-item class, so the click routing and the active-link script cover them too.
+    menu_links = [
+        link.replace('class="site-nav-item', 'class="site-nav-item site-nav-menu-item', 1)
+        for link in nav_links
+    ]
+    nav_menu_html = (
+        '<details class="site-nav-menu">'
+        '<summary class="site-nav-menu-btn" aria-label="Open the site menu">'
+        '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24"'
+        ' fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"'
+        ' aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>Menu</summary>'
+        '<div class="site-nav-menu-panel">' + "".join(menu_links) + "</div></details>"
+    )
     with col_nav:
-        _render_html_block('<div class="site-nav site-nav-left">' + "".join(nav_links) + "</div>")
+        _render_html_block(
+            nav_menu_html + '<div class="site-nav site-nav-left">' + "".join(nav_links) + "</div>"
+        )
 
     # Normalize nav active classes on every render so stale client-side mutations
     # from other pages (e.g. home scroll-spy) cannot leak into this page.
@@ -326,7 +357,7 @@ def render_site_header(show_theme_toggle: bool = True, current_page: str = "uplo
     if _user:
         raw_full_name = str(_user.get("full_name", "")).strip()
         name_tokens = [token for token in raw_full_name.replace(",", " ").split() if token.strip()]
-        first_name = (name_tokens[0] if name_tokens else "User")[:18]
+        first_name = html.escape((name_tokens[0] if name_tokens else "User")[:18])
 
         def _dropdown_link(page_key: str, icon: str, label: str, extra_class: str = "") -> str:
             """Build a dropdown <a> that routes through the global nav-action bridge."""

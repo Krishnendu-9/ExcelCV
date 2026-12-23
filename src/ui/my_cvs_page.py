@@ -2,6 +2,7 @@
 
 import html
 import json
+import logging
 
 import streamlit as st
 
@@ -17,6 +18,8 @@ from src.ui.list_pages import (
     render_page_header,
 )
 
+_logger = logging.getLogger(__name__)
+
 
 @st.cache_data(show_spinner=False)
 def _generate_cv_pdf_cached(data_json: str, template: str) -> bytes:
@@ -31,6 +34,7 @@ def _generate_cv_pdf_cached(data_json: str, template: str) -> bytes:
         cv_data = json.loads(data_json) if data_json else {}
         return generate_cv_pdf(cv_data, template) or b""
     except Exception:
+        _logger.exception("Could not render a saved CV as PDF")
         return b""
 
 

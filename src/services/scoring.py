@@ -91,14 +91,10 @@ def get_metric_status(score: int, ok_min: int = 80, warn_min: int = 60) -> str:
 
 
 def calculate_ats_parse_rate(cv_text: str) -> int:
-    """
-    Calculate ATS parse rate based on CV text quality (deterministic).
+    """Score how much text was extracted from the file, shown as "Text Extraction".
 
-    Args:
-        cv_text: The extracted CV text
-
-    Returns:
-        ATS parse rate score (0-100)
+    Stored under the historical key ats_parse_rate. It measures text length plus whether
+    any common section word appears; it does not run a real ATS parser.
     """
     text_length = len(cv_text.strip())
 
@@ -176,7 +172,7 @@ def _extract_experience_sections(cv_text: str) -> str:
         if not stripped:
             continue
         # Section headers are typically short and standalone
-        clean = re.sub(r"[:\-â€“â€”|/\\]+$", "", stripped).strip()
+        clean = re.sub(r"[:\-–—|/\\]+$", "", stripped).strip()
         if len(clean) > 60:
             continue
         if any_section_pattern.search(clean):
@@ -184,7 +180,7 @@ def _extract_experience_sections(cv_text: str) -> str:
             section_starts.append((i, is_exp))
 
     if not section_starts:
-        # No recognisable sections â†’ return full text as fallback
+        # No recognisable sections → return full text as fallback
         return text
 
     # Collect text from experience-related sections only
@@ -200,13 +196,13 @@ def _extract_experience_sections(cv_text: str) -> str:
 
 
 # Common bullet-point lead characters found in PDF-extracted text
-_BULLET_CHARS_RE = re.compile(r"^[â€¢Â·â–ªâ–¸â–ºâž¤\u2022\u2023\u25E6\u2043\u2219\*]\s*")
+_BULLET_CHARS_RE = re.compile(r"^[•·▪▸►➤\u2022\u2023\u25E6\u2043\u2219\*]\s*")
 
 # Date patterns that appear in job-title / header lines
 _DATE_RANGE_RE = re.compile(
     r"(?:(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
     r"Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
-    r"\.?\s*)?\d{4}\s*[-â€“â€”/]+\s*"
+    r"\.?\s*)?\d{4}\s*[-–—/]+\s*"
     r"(?:(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
     r"Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
     r"\.?\s*)?(?:Present|Current|Now|\d{4})",
@@ -215,7 +211,7 @@ _DATE_RANGE_RE = re.compile(
 
 # Past-tense action verbs that typically START a resume bullet point.
 # Used to detect bullet boundaries in PDF-extracted text where the
-# bullet character (â€¢) may be absent or already stripped.
+# bullet character (•) may be absent or already stripped.
 _ACTION_VERB_START_RE = re.compile(
     r"^(?:Accelerated|Achieved|Administered|Analyzed|Analysed|Applied|"
     r"Architected|Assembled|Assisted|Automated|"
@@ -254,19 +250,19 @@ def _rejoin_pdf_lines(text: str) -> list:
     PDF text extraction breaks lines at visual line-wrap boundaries, so one
     bullet point spanning 2-3 visual lines becomes 2-3 separate ``\\n``-separated
     lines.  This function:
-      1. Fixes hyphenated word breaks  (``prop-\\nerty`` â†’ ``property``)
-      2. Detects bullet boundaries via bullet chars (â€¢) **and** action-verb starts
+      1. Fixes hyphenated word breaks  (``prop-\\nerty`` → ``property``)
+      2. Detects bullet boundaries via bullet chars (•) **and** action-verb starts
       3. Joins continuation lines with the previous bullet
       4. Returns a list of complete text items (bullets + non-bullet lines)
     """
     if not text or not text.strip():
         return []
 
-    # â”€â”€ Step 1: fix hyphenated word breaks at line endings â”€â”€
-    # "prop-\nerty" â†’ "property",  "conser-\nvation" â†’ "conservation"
+    # ── Step 1: fix hyphenated word breaks at line endings ──
+    # "prop-\nerty" → "property",  "conser-\nvation" → "conservation"
     text = re.sub(r"-\s*\n\s*([a-z])", r"\1", text)
 
-    # â”€â”€ Step 2: walk lines, merging continuations â”€â”€
+    # ── Step 2: walk lines, merging continuations ──
     raw_lines = text.split("\n")
     items: list = []
     current = ""
@@ -274,7 +270,7 @@ def _rejoin_pdf_lines(text: str) -> list:
     for raw in raw_lines:
         stripped = raw.strip()
 
-        # Blank line â†’ flush current item
+        # Blank line → flush current item
         if not stripped:
             if current:
                 items.append(current)
@@ -306,7 +302,7 @@ def _rejoin_pdf_lines(text: str) -> list:
             current = stripped
             continue
 
-        # â”€â”€ Decide: continuation of current item  vs  new item â”€â”€
+        # ── Decide: continuation of current item  vs  new item ──
         prev_ends_sentence = current.rstrip()[-1:] in ".!?;"
         starts_lower = stripped[0:1].islower()
 
@@ -333,12 +329,12 @@ def _is_experience_bullet(line: str) -> bool:
     """
     stripped = line.strip()
 
-    # Too short â†’ likely a title, company name, or date
+    # Too short → likely a title, company name, or date
     if len(stripped) < 35:
         return False
 
     # Lines that contain a date-range pattern are usually job-title / header lines
-    # e.g. "Junior AI Developer AKC Techno Solz, Feb 2025 â€“ Present"
+    # e.g. "Junior AI Developer AKC Techno Solz, Feb 2025 – Present"
     if _DATE_RANGE_RE.search(stripped):
         return False
 
@@ -373,7 +369,7 @@ def _is_experience_bullet(line: str) -> bool:
 
 def _line_has_metric(line: str) -> bool:
     """
-    Return True only if the line contains a **real quantifiable metric** â€”
+    Return True only if the line contains a **real quantifiable metric** —
     an actual number, percentage, dollar amount, or measurable result.
 
     Vague improvement words (improved, reduced, increasing) WITHOUT
@@ -383,7 +379,7 @@ def _line_has_metric(line: str) -> bool:
     company info) are stripped before checking so they don't produce false
     positives.
     """
-    # â”€â”€ Strip date / year references â”€â”€
+    # ── Strip date / year references ──
     # Remove "Month Year" patterns  (e.g. "Feb 2025", "January 2024")
     cleaned = re.sub(
         r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
@@ -393,16 +389,16 @@ def _line_has_metric(line: str) -> bool:
         line,
         flags=re.I,
     )
-    # Remove standalone 4-digit years (1990â€“2039 covers typical CVs)
+    # Remove standalone 4-digit years (1990–2039 covers typical CVs)
     cleaned = re.sub(r"\b(?:19|20)\d{2}\b", "", cleaned)
-    # Remove "â€“ Present" / "â€“ Current" date-range tails left over
-    cleaned = re.sub(r"[-â€“â€”]\s*(?:Present|Current|Now)\b", "", cleaned, flags=re.I)
+    # Remove "– Present" / "– Current" date-range tails left over
+    cleaned = re.sub(r"[-–—]\s*(?:Present|Current|Now)\b", "", cleaned, flags=re.I)
 
-    # â”€â”€ Check if any digit remains â†’ actual metric â”€â”€
+    # ── Check if any digit remains → actual metric ──
     if re.search(r"\d", cleaned):
         return True
 
-    # â”€â”€ Written-out large-scale numbers (without digits) â”€â”€
+    # ── Written-out large-scale numbers (without digits) ──
     if re.search(r"\b(?:million|billion|trillion)\b", cleaned, re.I):
         return True
 
@@ -452,7 +448,7 @@ def calculate_quantifying_impact(cv_text: str) -> Tuple[int, Dict]:
     lines = list(_cached_experience_bullets(text))
 
     if not lines:
-        # No experience bullet points found â€” give a moderate baseline score
+        # No experience bullet points found — give a moderate baseline score
         return QUANTIFY_BASE_SCORE, {
             "details": "No experience bullet points detected to analyse.",
             "total_lines": 0,
@@ -616,8 +612,8 @@ def calculate_repetition(cv_text: str) -> Tuple[int, Dict]:
             }
         )
 
-    # â”€â”€ Scoring â”€â”€
-    # Start at 100; deduct for each extra repeat beyond (threshold âˆ’ 1).
+    # ── Scoring ──
+    # Start at 100; deduct for each extra repeat beyond (threshold − 1).
     penalty = 0
     for item in flagged:
         extra = item["count"] - (REPETITION_VERB_REPEAT_THRESHOLD - 1)
@@ -639,7 +635,8 @@ def calculate_repetition(cv_text: str) -> Tuple[int, Dict]:
 
 def calculate_spelling_grammar(cv_text: str) -> Tuple[int, Dict]:
     """
-    Heuristic score 0-100 for formatting / consistency (no spell-check lib).
+    Heuristic 0-100 score shown as "Formatting & Punctuation". Stored under the
+    historical key spelling_grammar; it checks no spelling or grammar.
 
     Checks performed:
       1. Multiple consecutive spaces
@@ -667,7 +664,7 @@ def calculate_spelling_grammar(cv_text: str) -> Tuple[int, Dict]:
     issue_labels: list[str] = []
     issues_list: list[Dict] = []
 
-    # â”€â”€ 1. Multiple consecutive spaces â”€â”€
+    # ── 1. Multiple consecutive spaces ──
     # Only flag runs of exactly 2 spaces between content characters.
     # Runs of 3+ spaces are almost always PDF column-alignment artefacts
     # (e.g. "Junior AI Developer                AKC Techno Solz") and should
@@ -690,7 +687,7 @@ def calculate_spelling_grammar(cv_text: str) -> Tuple[int, Dict]:
             }
         )
 
-    # â”€â”€ 2. Excessive all-caps words (skip tech acronyms & section headers) â”€â”€
+    # ── 2. Excessive all-caps words (skip tech acronyms & section headers) ──
     long_caps = re.findall(rf"\b[A-Z]{{{SPELLING_ALL_CAPS_MIN_LENGTH},}}\b", text)
     non_tech_caps = [w for w in long_caps if w not in TECH_ACRONYMS]
     if len(non_tech_caps) > SPELLING_ALL_CAPS_THRESHOLD:
@@ -705,8 +702,8 @@ def calculate_spelling_grammar(cv_text: str) -> Tuple[int, Dict]:
             }
         )
 
-    # â”€â”€ 3. Inconsistent bullet-point characters â”€â”€
-    bullet_chars = re.findall(r"^[\s]*([â€¢Â·â–ªâ–¸â–ºâž¤\-\*])", text, re.MULTILINE)
+    # ── 3. Inconsistent bullet-point characters ──
+    bullet_chars = re.findall(r"^[\s]*([•·▪▸►➤\-\*])", text, re.MULTILINE)
     unique_bullets = set(bullet_chars)
     if len(unique_bullets) > 2:
         issues_list.append(
@@ -718,7 +715,7 @@ def calculate_spelling_grammar(cv_text: str) -> Tuple[int, Dict]:
             }
         )
 
-    # â”€â”€ 4. Bullet points missing ending punctuation â”€â”€
+    # ── 4. Bullet points missing ending punctuation ──
     # Use PDF-line rejoining so we check *complete* bullets, not fragments.
     real_bullets = list(_cached_experience_bullets(text))
     bullets_no_period = [b for b in real_bullets if b and b.rstrip()[-1:] not in ".!?:;"]
@@ -793,7 +790,7 @@ def calculate_contact_info(cv_text: str) -> Dict[str, Any]:
 
     # Pre-clean PDF icon artifacts that bleed into adjacent text.
     # PDF icon fonts (e.g. FontAwesome) are extracted as garbled unicode + ASCII
-    # remnants like "/envelâŒ¢pe" for envelope or "â™‚phone-alt" for phone icon.
+    # remnants like "/envel⌢pe" for envelope or "♂phone-alt" for phone icon.
     # Only clean the header area (first ~5 lines) to avoid damaging body text.
     lines = text.split("\n")
     cleaned_lines = []
@@ -823,7 +820,7 @@ def calculate_contact_info(cv_text: str) -> Dict[str, Any]:
     found = []
     missing = []
 
-    # â”€â”€ Phone number â”€â”€
+    # ── Phone number ──
     phone_patterns = [
         r"(?:\+?\d{1,3}[\s\-.]?)?\(?\d{2,4}\)?[\s\-.]?\d{3,4}[\s\-.]?\d{3,4}",
         r"\+\d{1,3}\s?\d{4,14}",
@@ -850,7 +847,7 @@ def calculate_contact_info(cv_text: str) -> Dict[str, Any]:
             }
         )
 
-    # â”€â”€ Email address â”€â”€
+    # ── Email address ──
     email_match = re.search(
         r"[a-zA-Z0-9._%+\-]+\s*@\s*[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}",
         cleaned,
@@ -867,7 +864,7 @@ def calculate_contact_info(cv_text: str) -> Dict[str, Any]:
             }
         )
 
-    # â”€â”€ LinkedIn â”€â”€
+    # ── LinkedIn ──
     # Standard URL format
     linkedin_match = re.search(
         r"(?:https?://)?(?:www\.)?linkedin\.com/in/([\w\-]+)/?",
@@ -898,7 +895,7 @@ def calculate_contact_info(cv_text: str) -> Dict[str, Any]:
                 }
             )
 
-    # â”€â”€ GitHub â”€â”€
+    # ── GitHub ──
     github_match = re.search(
         r"(?:https?://)?(?:www\.)?github\.com/([\w\-]+)/?",
         cleaned,
@@ -923,7 +920,7 @@ def calculate_contact_info(cv_text: str) -> Dict[str, Any]:
         # Do not mark GitHub as "found" on label-only text (e.g. "GitHub" heading
         # followed by a skill name). That produced false positives like github.com/Java.
 
-    # â”€â”€ Portfolio / Website â”€â”€
+    # ── Portfolio / Website ──
     website_match = re.search(
         r"(?:https?://)?(?:www\.)?(?!linkedin\.com|github\.com)[a-zA-Z0-9\-]+\.[a-zA-Z]{2,}(?:/\S*)?",
         cleaned,
@@ -942,7 +939,7 @@ def calculate_contact_info(cv_text: str) -> Dict[str, Any]:
         if not any(d in val.lower() for d in skip_domains):
             found.append({"type": "website", "label": "Portfolio/Website", "value": val})
 
-    # â”€â”€ Location / Address â”€â”€
+    # ── Location / Address ──
     # Simple heuristic: look for city/country patterns near "address" or at top of resume
     location_patterns = [
         r"(?:address|location|city)\s*[:\-]?\s*(.+)",
@@ -1549,6 +1546,33 @@ def _is_actionable_jd_term(token: str) -> bool:
         "minimum",
         "years",
         "plus",
+        # Requirement labels ("Must have:", "Nice to have:", "Bonus:"), not skills.
+        "must",
+        "nice",
+        "bonus",
+        "desired",
+        "desirable",
+        "optional",
+        # Seniority words describe the role, not a skill a resume can show.
+        "senior",
+        "junior",
+        "lead",
+        "principal",
+        "staff",
+        "level",
+        # Generic verbs and qualifiers.
+        "build",
+        "building",
+        "built",
+        "using",
+        "knowledge",
+        "understanding",
+        "familiarity",
+        "familiar",
+        "proven",
+        "excellent",
+        "solid",
+        "skills",
     }
     return text not in noise_terms
 
@@ -2112,24 +2136,6 @@ def calculate_tailoring(cv_text: str, job_desc: str) -> Tuple[int, Dict[str, Any
     }
 
     return alignment_score, details
-
-
-def blend_scores(programmatic_score: int, ai_score: Optional[int]) -> int:
-    """
-    Blend programmatic and AI scores by averaging them.
-
-    Args:
-        programmatic_score: Score calculated programmatically
-        ai_score: Optional AI-provided score
-
-    Returns:
-        Blended score (0-100)
-    """
-    if ai_score is None:
-        return programmatic_score
-
-    ai_normalized = normalize_score(ai_score)
-    return int((programmatic_score + ai_normalized) / 2)
 
 
 def calculate_final_score_breakdown(

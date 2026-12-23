@@ -33,7 +33,6 @@ DARK_BORDER_LIGHT = "rgba(255, 255, 255, 0.06)"
 # Accent Colors
 ACCENT_GREEN = "#10b981"
 ACCENT_PURPLE = "#7c6bff"
-TEXT_MUTED = "#9ca3af"
 
 # Hover Effect Colors (Warm Sun)
 WARM_HOVER_BORDER = "#f5e6a8"
@@ -71,7 +70,6 @@ DARK_PLACEHOLDER = "#9ca3af"
 # CSS Selectors
 THEME_BUTTON_SELECTORS = [
     'button[key="theme_toggle"]',
-    ".theme-toggle",
     '[data-testid="stAppViewContainer"] button[key="theme_toggle"]',
     '.stButton button[key="theme_toggle"]',
     'button[data-baseweb="button"][key="theme_toggle"]',

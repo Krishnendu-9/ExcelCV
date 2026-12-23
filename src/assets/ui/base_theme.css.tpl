@@ -1732,7 +1732,8 @@
                 position: relative;
                 left: 50%;
                 transform: translateX(-50%);
-                width: 100vw;
+                /* 100vw counts the page's scrollbar; inject_footer_full_width() measures it. */
+                width: calc(100vw - var(--excelcv-scrollbar-w, 0px));
                 margin-top: 0;
                 margin-bottom: 0 !important;
                 background: linear-gradient(180deg, var(--bg-card), var(--bg-secondary));

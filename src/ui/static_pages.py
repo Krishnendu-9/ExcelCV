@@ -1,7 +1,10 @@
 """Static / informational page renderers (blog, policy, contact, how-it-works …)."""
 
+import html
+
 import streamlit as st
 
+from src.config import support_email
 from src.cover_letter import render_cover_letter_page
 from src.email_utils import is_email_configured, send_acknowledgement_email, send_contact_email
 from src.ui.app_utils import _nav_link_attrs
@@ -60,10 +63,10 @@ def render_static_page(page: str) -> None:
         with c1:
             st.markdown("### What We Analyze")
             st.markdown(
-                "- ATS Parse Rate\n"
+                "- Text extraction (how much text could be read from the file)\n"
                 "- Quantifying Impact in bullet points\n"
                 "- Repetition of action verbs\n"
-                "- Spelling and grammar quality\n"
+                "- Formatting and punctuation consistency\n"
                 "- Section completeness and ATS essentials"
             )
         with c2:
@@ -129,8 +132,8 @@ def render_static_page(page: str) -> None:
     <div class="landing-clean-grid features-grid">
       <article class="landing-clean-card">
         <h4>Content Quality &nbsp;<span style="color:#2563eb;font-size:1.1rem;font-weight:800;">30%</span></h4>
-        <p>Average of ATS parse rate, quantifying impact, repetition, spelling &amp;
-           grammar, and bullet length — all computed deterministically on your text.</p>
+        <p>Average of text extraction, quantifying impact, repetition, formatting &amp;
+           punctuation, and bullet length — all computed deterministically on your text.</p>
       </article>
       <article class="landing-clean-card">
         <h4>JD Alignment &nbsp;<span style="color:#2563eb;font-size:1.1rem;font-weight:800;">25%</span></h4>
@@ -274,19 +277,20 @@ def render_static_page(page: str) -> None:
             "- `src/ui/app_utils.py`: URL helpers, state helpers, report snapshot store\n"
             "- `src/ui/static_pages.py`: informational pages (blog, privacy, contact, how-it-works)\n"
             "- `src/ui/auth_page.py`: sign in, create account, forgot/reset password\n"
-            "- `src/gemini_client.py`: Gemini 2.0 Flash orchestration + JSON parsing\n"
+            "- `src/services/analysis.py`: the analysis pipeline (computed scores, optional AI subscores)\n"
+            "- `src/llm.py`: the one Gemini client: structured output, bounded and metered calls\n"
             "- `src/services/scoring.py`: deterministic ATS/content/tailoring scoring\n"
-            "- `src/auth_utils.py`: bcrypt login, HMAC session tokens, cookie restore\n"
-            "- `src/database.py`: SQLAlchemy ORM (User, PasswordResetToken, CV, Analysis, "
-            "Comparison)\n"
+            "- `src/auth_utils.py`: bcrypt login, revocable server-side sessions, throttling\n"
+            "- `src/rate_limit.py`: rate limits shared by every app process, kept in the database\n"
+            "- `src/database.py`: SQLAlchemy models; Alembic migrations in `migrations/`\n"
             "- `src/email_utils.py`: SMTP password reset + contact form email"
         )
         st.markdown("### Engineering Decisions")
         st.markdown(
             "- Deterministic scoring: every score is computed in code, so it is explainable and repeatable\n"
             "- Session-scoped analysis state for fast cross-page navigation\n"
-            "- HMAC-SHA256 signed tokens + bcrypt 12-round hashing for auth security\n"
-            "- SQLite (SQLAlchemy ORM) with an additive `_migrate()` at startup for older databases\n"
+            "- Server-side sessions, bcrypt 12-round hashing and HMAC-signed OAuth state\n"
+            "- SQLite for one process, Postgres behind the load balancer; Alembic migrations\n"
             "- Export support (`PDF`, `Markdown`, `JSON`) for demos and portfolio records"
         )
         st.markdown("### Suggested Next Iterations")
@@ -306,7 +310,7 @@ def render_static_page(page: str) -> None:
         st.markdown("### Analyze CV")
         st.markdown(
             "Paste a job description and upload a PDF or DOCX resume. ExcelCV extracts the text, "
-            "runs deterministic checks (ATS parse rate, quantifying impact, repetition, spelling, "
+            "runs deterministic checks (text extraction, quantifying impact, repetition, formatting, "
             "section completeness, JD alignment) and computes every score from them in code. "
             "You get a weighted final score, explainable component breakdown, missing skills, "
             "keyword gaps, and rewrite suggestions you can act on."
@@ -314,7 +318,7 @@ def render_static_page(page: str) -> None:
         st.markdown("### Compare Resumes")
         st.markdown(
             "Upload 2–5 resumes against the same job description to rank candidates side-by-side. "
-            "Each resume is scored independently, then ranked by final score with ATS parse, section "
+            "Each resume is scored independently, then ranked by final score with text extraction, section "
             "quality, issue count, and top missing skills shown in a single ranking table — useful "
             "for picking the strongest applicant for a role or for comparing multiple drafts of your "
             "own resume."
@@ -353,29 +357,6 @@ def render_static_page(page: str) -> None:
         from src.ui.guides import render_cover_letter_guide
 
         render_cover_letter_guide()
-        return
-
-    if page_key == "interview-prep":
-        _render_info_page_header(
-            "Interview Prep",
-            "Prepare structured answers from strengths and identified skill gaps.",
-        )
-        prep_rows = analysis.get("interview_prep", []) if isinstance(analysis, dict) else []
-        if prep_rows:
-            st.markdown("### Questions Generated From Your Latest Analysis")
-            for idx, row in enumerate(prep_rows, start=1):
-                st.markdown(f"**{idx}. {row.get('type', 'Question')}**")
-                st.write(row.get("question", ""))
-                st.caption(row.get("why", ""))
-        else:
-            st.markdown("### Recommended Practice Areas")
-            st.markdown(
-                "- Explain a project with measurable impact\n"
-                "- Defend technology choices with tradeoffs\n"
-                "- Describe how you would close a missing-skill gap in 30 days\n"
-                "- Prepare STAR-format stories for leadership and collaboration"
-            )
-            st.info("Run a resume analysis first to generate targeted interview questions.")
         return
 
     if page_key == "privacy-policy":
@@ -609,13 +590,14 @@ def render_static_page(page: str) -> None:
                     '<p class="support-section-sub">Pick the channel that fits your question best.</p>',
                     unsafe_allow_html=True,
                 )
+                support_html = html.escape(support_email())
                 st.markdown(
                     f"""
                     <div class="support-channel">
                         <div class="support-channel-icon">{_MAIL_ICON}</div>
                         <div class="support-channel-body">
                             <h4>Email</h4>
-                            <p><a href="mailto:support@excelcv.app">support@excelcv.app</a></p>
+                            <p><a href="mailto:{support_html}">{support_html}</a></p>
                             <p>Best for account issues and urgent bugs.</p>
                         </div>
                     </div>
@@ -717,19 +699,19 @@ def render_static_page(page: str) -> None:
                         else:
                             st.warning(
                                 "Message could not be delivered right now. "
-                                "Please email us directly at `support@excelcv.app`."
+                                f"Please email us directly at `{support_email()}`."
                             )
                     else:
                         st.warning(
                             "Email delivery is not configured in this deployment, so your "
-                            "message could not be sent. Please email `support@excelcv.app` "
+                            f"message could not be sent. Please email `{support_email()}` "
                             "directly and we'll get back to you."
                         )
 
                 st.markdown(
-                    f'<p class="support-privacy-note">Your message is sent to '
-                    f"<strong>support@excelcv.app</strong> and isn't shared with third "
-                    f"parties. See our <a {privacy_link}>Privacy Policy</a>.</p>",
+                    f'<p class="support-privacy-note">Your message goes to the ExcelCV '
+                    f"support inbox. See our <a {privacy_link}>Privacy Policy</a> for how "
+                    f"we handle it.</p>",
                     unsafe_allow_html=True,
                 )
         return

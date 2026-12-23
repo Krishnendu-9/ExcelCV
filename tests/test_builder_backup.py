@@ -24,7 +24,7 @@ from unittest import mock
 
 from streamlit.testing.v1 import AppTest
 
-from src.ui import cv_builder_page
+from src.ui import cv_builder_page, cv_builder_state
 from src.ui.cv_builder_constants import SECTION_IDS
 from tests.test_builder_state_navigation import CV_A, CV_A_FIELDS, _FakeDb
 
@@ -159,7 +159,7 @@ class BackupKeysTests(unittest.TestCase):
             "cvb_new_interest_0": "",
             "cvb_exp_role_9f1c2d3e-0000-4000-8000-000000000000": "",  # row not in the ids
         }
-        self.assertEqual(cv_builder_page._builder_backup_data({**data, **junk}), data)
+        self.assertEqual(cv_builder_state._builder_backup_data({**data, **junk}), data)
 
     def _keys_set_by(self, fn, *args):
         state = _SessionDict()
@@ -168,8 +168,8 @@ class BackupKeysTests(unittest.TestCase):
         return state
 
     def test_keeps_every_key_that_opening_a_cv_sets(self):
-        state = self._keys_set_by(cv_builder_page.load_cv_into_builder, _record("cv-a", CV_A))
-        dropped = set(state) - set(cv_builder_page._builder_backup_data(state))
+        state = self._keys_set_by(cv_builder_state.load_cv_into_builder, _record("cv-a", CV_A))
+        dropped = set(state) - set(cv_builder_state._builder_backup_data(state))
         # The link to the saved CV and its save time are left out on purpose.
         self.assertEqual(
             dropped,
@@ -178,8 +178,8 @@ class BackupKeysTests(unittest.TestCase):
         )
 
     def test_keeps_every_key_the_builders_setup_sets(self):
-        state = self._keys_set_by(cv_builder_page._init_builder)
-        dropped = set(state) - set(cv_builder_page._builder_backup_data(state))
+        state = self._keys_set_by(cv_builder_state._init_builder)
+        dropped = set(state) - set(cv_builder_state._builder_backup_data(state))
         # The mirror is rebuilt from the data, the uploader's open state is not data, and
         # the link to the saved CV and its save time are left out on purpose.
         self.assertEqual(

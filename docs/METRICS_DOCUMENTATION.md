@@ -6,31 +6,32 @@ This document explains how each metric and score is calculated in the ExcelCV ap
 
 ## Overview
 
-Every score on the report page is computed in code from the CV text and job description. Google Gemini is called for every analysis, but its numbers do not reach the report page; see [What the AI model contributes](#what-the-ai-model-contributes).
+Every score on the report page is computed in code from the CV text and job description. Google Gemini is asked for three separate subscores, which appear only in the downloadable reports, labelled as the model's assessment; see [What the AI model contributes](#what-the-ai-model-contributes).
 
-- **Metric computations** live in [`src/services/scoring.py`](../src/services/scoring.py) as `calculate_*` functions (`calculate_ats_parse_rate`, `calculate_quantifying_impact`, `calculate_repetition`, `calculate_spelling_grammar`, `calculate_bullets_consistency`, `calculate_sections`, `calculate_sections_order`, `calculate_contact_info`, `calculate_ats_essentials`, `calculate_tailoring`, `calculate_file_name_quality`). The Quantifying Impact, Repetition and Spelling & Grammar statuses are derived via `get_metric_status(score, ok_min, warn_min)` in the same module.
-- **Final weighted score** ("Your Score") is computed by `calculate_final_score_breakdown` ([`src/services/scoring.py`](../src/services/scoring.py)). [`src/gemini_client.py`](../src/gemini_client.py)'s `analyze_cv_with_gemini` runs every metric, calls the model, and assembles the `analysis` dict.
+- **Metric computations** live in [`src/services/scoring.py`](../src/services/scoring.py) as `calculate_*` functions (`calculate_ats_parse_rate`, `calculate_quantifying_impact`, `calculate_repetition`, `calculate_spelling_grammar`, `calculate_bullets_consistency`, `calculate_sections`, `calculate_sections_order`, `calculate_contact_info`, `calculate_ats_essentials`, `calculate_tailoring`, `calculate_file_name_quality`). The Quantifying Impact, Repetition and Formatting & Punctuation statuses are derived via `get_metric_status(score, ok_min, warn_min)` in the same module.
+- **Final weighted score** ("Your Score") is computed by `calculate_final_score_breakdown` ([`src/services/scoring.py`](../src/services/scoring.py)). `analyze_cv` in [`src/services/analysis.py`](../src/services/analysis.py) runs every metric, asks the model for its subscores through [`src/llm.py`](../src/llm.py), and assembles the `analysis` dict.
 - **Report UI groups** are four: **Content**, **Sections**, **ATS Essentials**, **Insights**. Tailoring is not a UI group; it contributes as the **JD Alignment** component (weight 0.25) inside the final weighted score. See [`docs/report_page.md`](report_page.md) for the report-page layout.
 - **`issue_count()`** for the score card lives in [`src/ui/common.py`](../src/ui/common.py).
 
-> **Note on legacy names.** Earlier revisions of this doc referenced `_calculate_*` helpers inside `src/gemini_client.py` and an `src/ui_components.py` module. The scoring helpers now live in `src/services/scoring.py` as public functions with no leading underscore. `src/ui/ui_components.py` is only a re-export facade; the report page is rendered by `src/ui/report.py`. Earlier revisions also described scores as AI-assisted; none are.
+> **Note on legacy names.** Earlier revisions of this doc referenced `_calculate_*` helpers inside a `gemini_client` module and an `ui_components` module at the top of `src/`. Two metrics were renamed on screen to say what they measure: **Text Extraction** (was "ATS Parse Rate") and **Formatting & Punctuation** (was "Spelling & Grammar"); their functions and stored keys keep the old names so saved analyses still open. The scoring helpers now live in `src/services/scoring.py` as public functions with no leading underscore. The report page is rendered by `src/ui/report.py`. Earlier revisions also described scores as AI-assisted; none are.
 
 ---
 
 ## What the AI model contributes
 
-`analyze_cv_with_gemini` asks Gemini for a JSON object containing `match_score`, `strengths`, `missing_skills`, `suggestions`, `missing_keywords`, `subscores` and a score for every metric below. Almost all of it is discarded:
+`analyze_cv` makes one Gemini call, through `generate_json` in `src/llm.py`, and asks only for three subscores:
 
-| Model output | What happens to it |
-|--------------|--------------------|
-| `match_score` | Discarded. "Your Score" is `calculate_final_score_breakdown`'s `final_score`. |
-| `content_metrics`, `sections_metrics`, `ats_essentials_metrics`, `tailoring_metrics` | Discarded. Every metric is computed in code. |
-| `strengths`, `missing_skills`, `suggestions`, `missing_keywords` | Not shown. The report's Insights lists are built in code by `_derive_deterministic_insight_fallbacks` from the metrics, the tailoring details, the JD skill matrix and the rewrite recommendations. |
-| `subscores` (`skills_alignment`, `experience_alignment`, `ats_readiness`) | Kept. Each falls back to the final score when the model omits it or its JSON cannot be parsed. They are printed in the downloadable PDF and Markdown reports. The report page reads them only as stand-ins when a stored older analysis lacks a Sections or ATS Essentials score. |
+| Subscore | Meaning |
+|---|---|
+| `skills_alignment` | How well the CV's skills cover the job description's, in the model's judgement |
+| `experience_alignment` | How well the CV's experience matches the role |
+| `ats_readiness` | How easily an applicant-tracking system would read the CV |
 
-The model's own `strengths` and `missing_skills` also supply the top strength and top gap in `recruiter_snapshot`, which is stored in the `analysis` dict but not displayed anywhere.
+The reply is constrained by a JSON schema (integers 0–100, no other keys) and validated with pydantic. The values are printed in the downloadable PDF and Markdown reports as "(AI assessment)". They feed no score, status or ranking.
 
-The analysis still requires the model call to succeed: if every Gemini model fails, `analyze_cv_with_gemini` raises an error and no report is produced.
+The model cannot block a report: if the call fails (no API key, the app's rate limit, Google's quota, a timeout, an invalid reply), every computed score is still shown, each subscore is `None`, and `analysis["ai_status"]` holds the reason, which the reports print as "AI assessment unavailable: …". Compare Resumes skips the model entirely.
+
+The Insights lists (Strengths, Missing Skills, Suggestions, Missing Keywords) are built in code by `_derive_deterministic_insight_fallbacks` from the metrics and the tailoring details; the model is not asked for them.
 
 ---
 
@@ -38,7 +39,7 @@ The analysis still requires the model call to succeed: if every Gemini model fai
 
 The Content category evaluates the quality and readability of resume content. Its sub-metrics are computed in code only.
 
-### 1. ATS Parse Rate (0-100)
+### 1. Text Extraction (0-100) — formerly "ATS Parse Rate"
 
 **Description**: Estimates how well an Applicant Tracking System could extract text from the resume, from the amount of text extracted.
 
@@ -55,7 +56,7 @@ The Content category evaluates the quality and readability of resume content. It
 - **60-79**: "Good" (amber)
 - **0-59**: "Needs Improvement" (amber)
 
-**Why It Matters**: ATS systems must be able to extract and parse your resume content to evaluate your qualifications. Low parse rates result in automatic rejection before human review.
+**Why It Matters**: an ATS can only match what it can read. If little text comes out of a file (a scanned image, text drawn as graphics), it has little to evaluate. The score is an estimate from text length and headings, not a measured share of the resume; the report says so rather than claiming a percentage was parsed.
 
 ---
 
@@ -97,9 +98,9 @@ The Content category evaluates the quality and readability of resume content. It
 
 ---
 
-### 4. Spelling & Grammar (0-100)
+### 4. Formatting & Punctuation (0-100) — formerly "Spelling & Grammar"
 
-**Description**: A formatting-consistency heuristic. Despite the name, it does not check spelling or grammar; there is no spell-check library.
+**Description**: A formatting-consistency heuristic. It does not check spelling or grammar (there is no spell-check library), which is why it was renamed from "Spelling & Grammar".
 
 **Calculation Method** — `calculate_spelling_grammar(cv_text)`, starting from 100:
 - **Double spaces** between words: −2 each, at most −15. Runs of three or more spaces are ignored as PDF column alignment.
@@ -144,6 +145,7 @@ The Content category evaluates the quality and readability of resume content. It
   - **Score:** Base 60 + 25 if section headers found + 10 for text-based + 5 for word count ≥ 200; capped at 100.
   - **Details:** `standard_formatting`, `keyword_density`, `section_headers_present`, `text_based`, `issues` list, plus `file_format`, `email_check` and `header_links`. Keyword density, file format, email and links are reported but do not change the score.
 - The model's `ats_essentials_metrics` value is discarded.
+- **Hidden text:** before any scoring, extraction (`extract_cv` in `src/pdf_utils.py`, using `src/hidden_text.py`) drops text a reader cannot see: white or near-background colour, under 3 points, invisible render mode, zero opacity, off the page, or a DOCX run marked hidden. The snippets are stored as the analysis's `hidden_text` list and shown as the **Hidden Text** check in ATS Essentials, which counts as one issue when anything was found. Hidden text changes no score directly; it simply is not part of the text that is scored.
 
 **Why It Matters**: ATS systems rely on standard formatting and structure to parse resumes. Non-standard formats often result in parsing failures and automatic rejection.
 
@@ -162,7 +164,7 @@ The Content category evaluates the quality and readability of resume content. It
 1. **Collect job-description terms** from four sources (all lower-cased):
    - *Tech phrases*: a fixed list of multi-word patterns such as "machine learning", "ci/cd", "rest api", "data pipeline".
    - *Requirement phrases*: comma-separated items after cues such as "must have:", "requiring", "experience with", "knowledge of" and "with"; up to 30, each at most five words.
-   - *Single terms*: words of 3+ characters (letters, digits, `+`, `#` and `.` are allowed, so "c++" and "node.js" count), minus stop words and generic job-ad words such as "experience", "required" and "team".
+   - *Single terms*: words of 3+ characters (letters, digits, `+`, `#` and `.` are allowed, so "c++" and "node.js" count), minus stop words, generic job-ad words such as "experience", "required" and "team", requirement labels such as "must" and "nice" (from "Must have:" and "Nice to have:"), and seniority words such as "senior".
    - *Role baseline terms*: when the job description names a known role (project / program / delivery manager; DevOps / SRE; cloud engineer / architect / administrator; data engineer / analyst / scientist), a fixed list of skills that role is expected to have, up to 16.
 
    Job titles ("cloud engineer", "blockchain developer") are never counted as terms, and a single word that is only part of a multi-word phrase is not counted on its own. A term matches if it appears verbatim in the CV; a multi-word term also matches if at least max(2, half its words rounded up) of its words appear. Multi-word matches with some words missing are listed in `partial_skills`.
@@ -194,7 +196,7 @@ The Content category evaluates the quality and readability of resume content. It
 
 The report sidebar shows four categories, computed in `render_report_page` (`src/ui/report.py`):
 
-- **Content**: unweighted average of ATS Parse Rate, Quantifying Impact, Repetition and Spelling & Grammar, plus Bullets Consistency when present.
+- **Content**: unweighted average of Text Extraction, Quantifying Impact, Repetition and Formatting & Punctuation, plus Bullets Consistency when present.
 - **Sections**: the Sections Metrics score.
 - **ATS Essentials**: the ATS Essentials Metrics score.
 - **Insights**: the share of four insight areas that are clean: Strengths present, and no Missing Skills, Missing Keywords or Suggestions. Each clean area is worth 25.
@@ -224,7 +226,7 @@ Tailoring has no category; its score appears only as the JD Alignment component 
 
 Every page that runs an analysis (single analysis and comparison) rejects a blank job
 description before scoring, so the app always uses the first column. The second is
-reachable only by calling `calculate_final_score_breakdown` or `analyze_cv_with_gemini`
+reachable only by calling `calculate_final_score_breakdown` or `analyze_cv`
 directly with no job description; `tests/test_scoring_core.py` covers it, and
 `tests/test_jd_required.py` fails if a page stops requiring a job description.
 
@@ -237,7 +239,7 @@ The breakdown is returned as `analysis["score_breakdown"]` (`mode`, `components`
 ## Data Sources
 
 1. **Programmatic calculations** (`src/services/scoring.py`): every score, status, category and the final score; the Insights lists.
-2. **Google Gemini** (`src/gemini_client.py`): the three subscores in the downloadable PDF and Markdown reports. See [What the AI model contributes](#what-the-ai-model-contributes).
+2. **Google Gemini** (`src/services/analysis.py` via `src/llm.py`): the three AI subscores in the downloadable PDF and Markdown reports. See [What the AI model contributes](#what-the-ai-model-contributes).
 
 ---
 
@@ -247,17 +249,18 @@ This section maps each value on the report page to its source and code location,
 
 ### Data flow
 
-1. `analyze_cv_with_gemini` validates the inputs and sends the CV text and job description to the Google Gemini API.
-2. The model returns a JSON object, parsed in **`src/gemini_client.py`**. Only its `subscores` are kept.
-3. Every metric is computed in code from the CV text and job description; the model's values for them are discarded.
-4. `calculate_final_score_breakdown` computes the final score, stored as `analysis["match_score"]`; the Insights lists are built in code.
+1. `analyze_cv` validates the inputs and charges the analysis rate limit.
+2. Every metric is computed in code from the CV text and job description.
+3. `calculate_final_score_breakdown` computes the final score, stored as `analysis["match_score"]`; the Insights lists are built in code.
+4. One Gemini call returns the three subscores (or nothing, with the reason in `ai_status`).
 5. The report page (**`src/ui/report.py`**, `render_report_page`) reads the final `analysis` dict and displays it.
 
 **Main files:**
 
 | File | Responsibility |
 |------|----------------|
-| `src/gemini_client.py` | API call, prompt, response parsing; `analyze_cv_with_gemini` runs the metrics and assembles the `analysis` dict |
+| `src/services/analysis.py` | `analyze_cv` runs the metrics, builds the Insights lists and the subscore prompt, and assembles the `analysis` dict |
+| `src/llm.py` | The Gemini call: schema, validation, retries, fallback model, cost limits |
 | `src/services/scoring.py` | All `calculate_*` metrics, `get_metric_status`, `calculate_final_score_breakdown` |
 | `src/ui/common.py` | `issue_count()`, `get_score_color_class()`, shared UI helpers |
 | `src/ui/report.py` | Sidebar + detail-card rendering for the report page (category scores computed here) |
@@ -267,45 +270,50 @@ This section maps each value on the report page to its source and code location,
 ### "Your Score" (e.g. 72/100)
 
 - **Source:** Application logic. It is the `final_score` of `calculate_final_score_breakdown`; see [Final Score](#final-score-your-score-0-100).
-- **Backend:** `analyze_cv_with_gemini` stores it as `analysis["match_score"]`. The prompt also asks the model for a `match_score`, but that value is never used: `calculate_final_score_breakdown` always returns a `final_score`.
+- **Backend:** `analyze_cv` stores it as `analysis["match_score"]`. The model is never asked for an overall score.
 - **UI:** `score = analysis.get("match_score", 0)` in `render_report_page()`, shown in the score ring.
 
 ### "X issues" (e.g. 16 issues)
 
 - **Source:** Application logic only. The lists it counts are built in code.
-- **Formula** (in `src/ui/common.py`, function `issue_count()`):
+- **Formula** (in `src/ui/common.py`): `issue_count()` is the sum of `report_issue_counts()`, which counts each report group exactly as its "N issues found" pill does, so the score card always equals the four pills added up:
 
   ```
-  issues = 0
-  issues += len(analysis["missing_keywords"])
-  issues += len(analysis["missing_skills"])
-  issues += number of non-empty strings in analysis["suggestions"]
-  if analysis["match_score"] < 70: issues += 1
-  return max(issues, 0)
+  content   = 1 if Text Extraction < 80
+            + for Quantifying Impact, Repetition, Formatting & Punctuation and
+              Bullets Consistency not in "ok" status: the number of listed problems
+              (lines without numbers, repeated words, issues, out-of-range bullets), at least 1
+  sections  = missing sections + missing contact fields + 1 if the section order is flagged
+  ats       = 1 if the file format or size fails + design issues
+            + 1 unless a professional email is found + 1 if there are no header links
+            + file-name issues when the file name is flagged
+  insights  = missing skills + missing keywords + 1 if there are suggestions
   ```
+
+- The same total is the **Issues** column in Compare Resumes and is stored with report snapshots. Before 2026-12-23 the card counted only the Insights lists plus one for a score under 70, so it could disagree with the groups below it.
 
 ### Content category score (e.g. 86%)
 
 - **Source:** Application logic, from the content sub-metrics.
 - **Formula** (in `src/ui/report.py` `render_report_page`): **Content score = unweighted average** of `ats_parse_rate`, `quantifying_impact.score`, `repetition.score`, `spelling_grammar.score`, plus `bullets_consistency.score` when present (so it's a 4- or 5-way average). Mirrors the "Content Quality" component in `calculate_final_score_breakdown`. Displayed next to the "Content" heading.
 
-### Content sub-items (ATS Parse Rate, Quantifying Impact, Repetition, Spelling & Grammar, Bullets Consistency)
+### Content sub-items (Text Extraction, Quantifying Impact, Repetition, Formatting & Punctuation, Bullets Consistency)
 
 - All five content sub-metrics are computed in code in `src/services/scoring.py`; see [Content Metrics](#content-metrics) for the formulas:
-  - **ATS Parse Rate:** `calculate_ats_parse_rate(cv_text)` – text length plus a section-keyword bonus.
+  - **Text Extraction:** `calculate_ats_parse_rate(cv_text)` – text length plus a section-keyword bonus.
   - **Quantifying Impact:** `calculate_quantifying_impact(cv_text)` – share of experience bullets containing a number; score 40–100.
   - **Repetition:** `calculate_repetition(cv_text)` – action verbs used 3+ times; higher score = less repetition. Details suggest synonyms.
-  - **Spelling & Grammar:** `calculate_spelling_grammar(cv_text)` – deductions for double spaces and excessive all-caps words. No spell-check library.
+  - **Formatting & Punctuation:** `calculate_spelling_grammar(cv_text)` – deductions for double spaces and excessive all-caps words. No spell-check library.
   - **Bullets Consistency:** `calculate_bullets_consistency(cv_text)` – flags experience bullets outside the 15–45-word band (too short / too long); score = 100 − 55 × (share flagged). Fewer than two bullets gives 75 with `status="ok"` and a neutral message.
 - The model's `content_metrics` values are discarded.
-- **Status (No issues / Review):** Quantifying Impact, Repetition and Spelling & Grammar statuses come from `get_metric_status(score, ok_min, warn_min)` in `src/services/scoring.py`. The report page applies the ATS Parse Rate thresholds itself. Bullets Consistency sets its own status: `warn` when up to 40% of bullets are out of range, `error` above that.
+- **Status (No issues / Review):** Quantifying Impact, Repetition and Formatting & Punctuation statuses come from `get_metric_status(score, ok_min, warn_min)` in `src/services/scoring.py`. The report page applies the Text Extraction thresholds itself. Bullets Consistency sets its own status: `warn` when up to 40% of bullets are out of range, `error` above that.
 
   | Metric | ok (No issues) | warn (Review) | error (Review) |
   |--------|----------------|---------------|----------------|
-  | ATS Parse Rate | score ≥ 80 | score ≥ 60 and &lt; 80 | score &lt; 60 |
+  | Text Extraction | score ≥ 80 | score ≥ 60 and &lt; 80 | score &lt; 60 |
   | Quantifying Impact | score ≥ 70 | score ≥ 50 and &lt; 70 | score &lt; 50 |
   | Repetition | score ≥ 80 | score ≥ 60 and &lt; 80 | score &lt; 60 |
-  | Spelling & Grammar | score ≥ 90 | score ≥ 70 and &lt; 90 | score &lt; 70 |
+  | Formatting & Punctuation | score ≥ 90 | score ≥ 70 and &lt; 90 | score &lt; 70 |
 
   UI maps: `ok` → "No issues", `warn`/`error` → "Review", `lock` → "Locked".
 
@@ -324,11 +332,11 @@ This section maps each value on the report page to its source and code location,
 | Your Score (match_score) | App | services/scoring.calculate_final_score_breakdown; ui/report (display, score ring) |
 | X issues | App | ui/common.issue_count() |
 | Content % | App | ui/report `render_report_page` (4- or 5-way average) |
-| ATS Parse Rate score | App | services/scoring.calculate_ats_parse_rate |
-| ATS Parse Rate status | App (from score) | ui/report (thresholds 80 / 60) |
+| Text Extraction score | App | services/scoring.calculate_ats_parse_rate |
+| Text Extraction status | App (from score) | ui/report (thresholds 80 / 60) |
 | Quantifying Impact | App | services/scoring.calculate_quantifying_impact; status from get_metric_status(70, 50) |
 | Repetition | App | services/scoring.calculate_repetition; status from get_metric_status(80, 60) |
-| Spelling & Grammar | App | services/scoring.calculate_spelling_grammar; status from get_metric_status(90, 70) |
+| Formatting & Punctuation | App | services/scoring.calculate_spelling_grammar; status from get_metric_status(90, 70) |
 | Bullets Consistency | App | services/scoring.calculate_bullets_consistency |
 | Sections % | App | services/scoring.calculate_sections; ui/report (display) |
 | Sections Order | App | services/scoring.calculate_sections_order |
@@ -338,7 +346,7 @@ This section maps each value on the report page to its source and code location,
 | Tailoring / JD Alignment % | App | services/scoring.calculate_tailoring(cv_text, job_desc); used as `jd_alignment` component in calculate_final_score_breakdown |
 | Insights % | App | ui/report `render_report_page` (share of clean insight areas) |
 | Final weighted score | App | services/scoring.calculate_final_score_breakdown (weights: jd_aligned vs no_jd mode) |
-| Skills / Experience Alignment, ATS Readiness | Gemini | gemini_client (parse); services/reporting (PDF and Markdown reports) |
+| Skills / Experience Alignment, ATS Readiness | Gemini | services/analysis (prompt) via llm.generate_json; services/reporting (PDF and Markdown reports) |
 
 ---
 
@@ -355,7 +363,7 @@ This section maps each value on the report page to its source and code location,
 
 ## Future Enhancements
 
-- Optional spell-check library integration for Spelling & Grammar
+- A real spell-check library, after which Formatting & Punctuation could check spelling as well
 - Enhanced repetition detection with synonym analysis
 - Industry-specific metric weighting
 - Comparative scoring against industry benchmarks

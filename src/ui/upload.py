@@ -2,10 +2,10 @@
 Upload-page preview card rendering.
 """
 
-import csv
 import hashlib
 import html
-from io import BytesIO, StringIO
+import logging
+from io import BytesIO
 from textwrap import dedent
 
 import streamlit as st
@@ -27,6 +27,8 @@ from src.ui.app_utils import (
 )
 from src.ui.common import issue_count
 
+_logger = logging.getLogger(__name__)
+
 
 def render_upload_preview_card() -> None:
     """Animated 'live report' illustration shown beside the hero copy."""
@@ -34,8 +36,8 @@ def render_upload_preview_card() -> None:
         """
         <div class="hv-stats">
             <div class="hv-stat-item">
-                <span class="hv-stat-val">5.4s</span>
-                <span class="hv-stat-label">avg analysis</span>
+                <span class="hv-stat-val">5</span>
+                <span class="hv-stat-label">resumes per comparison</span>
             </div>
             <div class="hv-stat-divider"></div>
             <div class="hv-stat-item">
@@ -49,8 +51,8 @@ def render_upload_preview_card() -> None:
             </div>
             <div class="hv-stat-divider"></div>
             <div class="hv-stat-item">
-                <span class="hv-stat-val">50+</span>
-                <span class="hv-stat-label">CVs scored</span>
+                <span class="hv-stat-val">3</span>
+                <span class="hv-stat-label">resume templates</span>
             </div>
         </div>
         <div class="hv-steps">
@@ -236,7 +238,7 @@ def render_upload_landing_sections() -> None:
                 </div>
                 <div class="landing-clean-grid features-grid">
                     <article class="landing-clean-card">
-                        <h4>ATS parse diagnostics</h4>
+                        <h4>Text extraction diagnostics</h4>
                         <p>Evaluate how applicant tracking systems read and parse your resume structure.</p>
                     </article>
                     <article class="landing-clean-card">
@@ -561,13 +563,15 @@ def _read_uploaded_cv_bytes(uploaded_cv) -> bytes:
     the file as "unreadable on this attempt" and surface a clear message instead
     of silently dropping the file.
     """
+    # A fallback chain around a framework object: any failure moves on to the next way
+    # of reading, and the caller reports a file that no way could read.
     try:
         if hasattr(uploaded_cv, "getvalue"):
             data = uploaded_cv.getvalue()
             if isinstance(data, (bytes, bytearray)) and len(data) > 0:
                 return bytes(data)
     except Exception:
-        pass
+        _logger.warning("getvalue() failed on an upload; trying read()", exc_info=True)
     try:
         if hasattr(uploaded_cv, "seek"):
             uploaded_cv.seek(0)
@@ -577,11 +581,11 @@ def _read_uploaded_cv_bytes(uploaded_cv) -> bytes:
                 if hasattr(uploaded_cv, "seek"):
                     try:
                         uploaded_cv.seek(0)
-                    except Exception:
-                        pass
+                    except (OSError, ValueError):
+                        pass  # the bytes are already read; rewinding is a courtesy
                 return bytes(data)
     except Exception:
-        pass
+        _logger.warning("read() failed on an upload", exc_info=True)
     return b""
 
 
@@ -822,34 +826,6 @@ def _render_selected_compare_files(staged_files: list[dict[str, object]]) -> int
                                 ):
                                     deleted_index = idx
     return deleted_index
-
-
-def _clear_comparison_session_state() -> None:
-    """Clear all comparison state — run artifacts plus form inputs.
-
-    Used by callers that want a full reset (e.g. "start over" flows). Run-only
-    artifact cleanup goes through ``_clear_comparison_run_artifacts`` in
-    ``app_utils`` so the run-vs-form lifecycle is owned in one place.
-    """
-    _clear_comparison_run_artifacts()
-    st.session_state.pop("compare_upload_warnings", None)
-    st.session_state.pop("compare_upload_hydration_retries", None)
-    st.session_state.pop("compare_jd", None)
-    st.session_state.pop("compare_selected_files", None)
-    st.session_state.pop("compare_cvs_rev", None)
-    for key in list(st.session_state.keys()):
-        if str(key).startswith("compare_cvs_input_"):
-            st.session_state.pop(key, None)
-
-
-def _comparison_rows_to_csv(rows: list[dict[str, object]], ordered_columns: list[str]) -> str:
-    """Serialize comparison rows into a CSV string with stable column order."""
-    buffer = StringIO()
-    writer = csv.DictWriter(buffer, fieldnames=ordered_columns, extrasaction="ignore")
-    writer.writeheader()
-    for row in rows:
-        writer.writerow({column: row.get(column, "") for column in ordered_columns})
-    return buffer.getvalue()
 
 
 def _render_compare_form_card(current_user) -> None:
@@ -1129,10 +1105,7 @@ def _run_comparison_with_progress(
     # offset from mid-page on the upload form.
     st.session_state["scroll_compare_report_to_top"] = True
     st.session_state["page"] = "compare-report"
-    try:
-        st.query_params["page"] = "compare-report"
-    except Exception:
-        pass
+    st.query_params["page"] = "compare-report"
     st.rerun()
 
 
@@ -1153,7 +1126,7 @@ def render_upload_page(compare_mode: bool = False) -> None:
                 """
                 <div class="hero-copy">
                     <h1 class="hero-title">Is your resume <span>good enough?</span></h1>
-                    <p class="hero-subtitle">Drop your resume, paste the job description, and get an ATS-ready score with &mdash; in seconds.</p>
+                    <p class="hero-subtitle">Drop your resume, paste the job description, and get an explainable ATS score in seconds.</p>
                     <div class="hero-chip-row">
                         <span class="hero-chip">&#10003; 100% free</span>
                         <span class="hero-chip">&#10003; ATS-scored</span>
@@ -1221,65 +1194,70 @@ def render_upload_page(compare_mode: bool = False) -> None:
     )
     # Instant landing on the compare section when arriving via top-nav action.
     # Run this AFTER rendering the anchor to avoid first-paint timing races.
+    # The slot is drawn on every run, script or not: Streamlit tells elements apart by
+    # position, so a script present on only one run would shift everything below it on
+    # the next, remount the compare form and throw away text not yet sent to the server.
+    compare_scroll_slot = st.empty()
     should_anchor_compare = st.session_state.pop("scroll_to_compare_anchor", False)
     if should_anchor_compare:
-        components.html(
-            """
-            <script>
-            (function() {
-                var target = window.parent && window.parent !== window ? window.parent : window;
-                var doc = target.document;
-                var TIMER_KEY = "__excelcv_scroll_compare_timer__";
+        with compare_scroll_slot:
+            components.html(
+                """
+                <script>
+                (function() {
+                    var target = window.parent && window.parent !== window ? window.parent : window;
+                    var doc = target.document;
+                    var TIMER_KEY = "__excelcv_scroll_compare_timer__";
 
-                if (target[TIMER_KEY]) {
-                    try { clearTimeout(target[TIMER_KEY]); } catch (_e0) {}
-                    target[TIMER_KEY] = null;
-                }
-
-                var attempts = 0;
-                var maxAttempts = 80; // ~8s at 100ms cadence (covers slow first paint)
-                function setCompareActive() {
-                    var analyzeItem = doc.querySelector('a.site-nav-item[data-nav-action="upload-cv"]');
-                    var compareItem = doc.querySelector('a.site-nav-item[data-nav-action="compare-anchor"]');
-                    if (analyzeItem) analyzeItem.classList.remove('site-nav-item-active');
-                    if (compareItem) compareItem.classList.add('site-nav-item-active');
-                }
-                function tryScroll() {
-                    var anchor = doc.getElementById("compare-section-anchor");
-                    if (!anchor) return false;
-                    try { anchor.scrollIntoView({ behavior: "auto", block: "start", inline: "nearest" }); }
-                    catch (_e1) {
-                        try { anchor.scrollIntoView(true); } catch (_e2) {}
+                    if (target[TIMER_KEY]) {
+                        try { clearTimeout(target[TIMER_KEY]); } catch (_e0) {}
+                        target[TIMER_KEY] = null;
                     }
-                    setCompareActive();
-                    return true;
-                }
-                function loop() {
-                    attempts += 1;
-                    var ok = tryScroll();
-                    if (ok) {
-                        // Re-apply a couple of times in case Streamlit reflows right after paint.
-                        if (attempts < 4) {
-                            target[TIMER_KEY] = setTimeout(loop, 120);
+
+                    var attempts = 0;
+                    var maxAttempts = 80; // ~8s at 100ms cadence (covers slow first paint)
+                    function setCompareActive() {
+                        var analyzeItem = doc.querySelector('a.site-nav-item[data-nav-action="upload-cv"]');
+                        var compareItem = doc.querySelector('a.site-nav-item[data-nav-action="compare-anchor"]');
+                        if (analyzeItem) analyzeItem.classList.remove('site-nav-item-active');
+                        if (compareItem) compareItem.classList.add('site-nav-item-active');
+                    }
+                    function tryScroll() {
+                        var anchor = doc.getElementById("compare-section-anchor");
+                        if (!anchor) return false;
+                        try { anchor.scrollIntoView({ behavior: "auto", block: "start", inline: "nearest" }); }
+                        catch (_e1) {
+                            try { anchor.scrollIntoView(true); } catch (_e2) {}
+                        }
+                        setCompareActive();
+                        return true;
+                    }
+                    function loop() {
+                        attempts += 1;
+                        var ok = tryScroll();
+                        if (ok) {
+                            // Re-apply a couple of times in case Streamlit reflows right after paint.
+                            if (attempts < 4) {
+                                target[TIMER_KEY] = setTimeout(loop, 120);
+                            } else {
+                                target[TIMER_KEY] = null;
+                            }
+                            return;
+                        }
+                        if (attempts < maxAttempts) {
+                            target[TIMER_KEY] = setTimeout(loop, 100);
                         } else {
                             target[TIMER_KEY] = null;
                         }
-                        return;
                     }
-                    if (attempts < maxAttempts) {
-                        target[TIMER_KEY] = setTimeout(loop, 100);
-                    } else {
-                        target[TIMER_KEY] = null;
-                    }
-                }
 
-                loop();
-                target.requestAnimationFrame(loop);
-            })();
-            </script>
-            """,
-            height=0,
-        )
+                    loop();
+                    target.requestAnimationFrame(loop);
+                })();
+                </script>
+                """,
+                height=0,
+            )
 
     with st.container(key="compare_section_shell"):
         if compare_mode:
@@ -1293,7 +1271,7 @@ def render_upload_page(compare_mode: bool = False) -> None:
                 <h2 class="landing-clean-title">Compare Multiple Resumes (2-5 files)</h2>
                 <p class="landing-clean-subtitle">
                     Use one job description and rank candidates side-by-side using final score,
-                    ATS parse, section quality, issue count, and top missing skills.
+                    text extraction, section quality, issue count, and top missing skills.
                 </p>
             </div>
             """,
@@ -1319,7 +1297,7 @@ def render_upload_page(compare_mode: bool = False) -> None:
                                 <span class="cpc-tm-mval cpc-good">92</span>
                             </div>
                             <div class="cpc-tm-metric">
-                                <span class="cpc-tm-mlabel">ATS Parse</span>
+                                <span class="cpc-tm-mlabel">Text Extraction</span>
                                 <span class="cpc-tm-mval cpc-good">95</span>
                             </div>
                             <div class="cpc-tm-metric">
@@ -1474,22 +1452,25 @@ def render_upload_page(compare_mode: bool = False) -> None:
     # on the home page, app.py sets this flag so we smooth-scroll back to the
     # top of the page (which IS the Analyze CV section). Without this, the
     # nav click would be a visible no-op when the user is scrolled down.
+    # Drawn on every run for the same reason as compare_scroll_slot above.
+    analyze_scroll_slot = st.empty()
     if st.session_state.pop("scroll_to_analyze_top", False):
-        components.html(
-            """
-            <script>
-            (function() {
-                var target = window.parent && window.parent !== window ? window.parent : window;
-                var tryScroll = function() {
-                    try { target.scrollTo({ top: 0, behavior: "auto" }); }
-                    catch (_e) { target.scrollTo(0, 0); }
-                };
-                [0, 50, 150, 400].forEach(function(ms) { setTimeout(tryScroll, ms); });
-            })();
-            </script>
-            """,
-            height=0,
-        )
+        with analyze_scroll_slot:
+            components.html(
+                """
+                <script>
+                (function() {
+                    var target = window.parent && window.parent !== window ? window.parent : window;
+                    var tryScroll = function() {
+                        try { target.scrollTo({ top: 0, behavior: "auto" }); }
+                        catch (_e) { target.scrollTo(0, 0); }
+                    };
+                    [0, 50, 150, 400].forEach(function(ms) { setTimeout(tryScroll, ms); });
+                })();
+                </script>
+                """,
+                height=0,
+            )
 
     # ── Run the submitted analysis last ───────────────────────────────────────
     # Doing it here — after the whole page is rendered and every `with` layout

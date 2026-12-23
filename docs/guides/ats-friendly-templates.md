@@ -1,4 +1,4 @@
-In today's hiring pipeline, your resume has to do two jobs at once: impress the human reviewer *and* pass cleanly through the Applicant Tracking System (ATS) that screens it first. Around 75% of resumes never reach a recruiter, and the culprit is almost always layout — not qualifications. This guide covers the formatting rules, section structure, and template choices that keep parsers happy across every major ATS platform in 2026.
+In today's hiring pipeline, your resume has to do two jobs at once: impress the human reviewer *and* pass cleanly through the Applicant Tracking System (ATS) that screens it first. When a resume is hard to find in that system, the cause is often layout rather than qualifications. This guide covers the formatting rules, section structure, and template choices that keep parsers happy across every major ATS platform in 2026.
 
 ## Understanding Applicant Tracking Systems
 

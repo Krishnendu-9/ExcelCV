@@ -31,7 +31,7 @@ from unittest import mock
 
 from streamlit.testing.v1 import AppTest
 
-from src.ui import cv_builder_page
+from src.ui import cv_builder_html, cv_builder_page
 from src.ui.cv_builder_constants import SECTION_IDS
 from tests.test_builder_state_navigation import CV_A, _app, _FakeDb
 
@@ -215,12 +215,25 @@ class SectionControlTests(_Builder):
         self.assertIn("Ada Lovelace", html.split("<h2", 1)[0], "the name left the header")
 
 
+class FieldLabelTests(_Builder):
+    def test_every_field_is_labelled_in_words(self):
+        """A hidden label is still read by screen readers, and the live preview prints it
+        as the "Label: value" line while the user types, so it must not be a widget key."""
+        fields = [*self.at.text_input, *self.at.text_area, *self.at.selectbox]
+        self.assertIn("cvb_exp_b_e1_0", [f.key for f in fields], "no bullet field to check")
+        for field in fields:
+            with self.subTest(key=field.key):
+                self.assertNotRegex(field.label, r"^\w*_\w*$")
+        bullet = self.at.text_input(key="cvb_exp_b_e1_0")
+        self.assertEqual(bullet.label, "Achievement 1")
+
+
 class TemplateRuleTests(unittest.TestCase):
     """Hide and reorder, in all three templates, at the function the preview and PDF share."""
 
     def _layout(self, template, order=None, visibility=None):
         return layout(
-            cv_builder_page.generate_cv_html(
+            cv_builder_html.generate_cv_html(
                 CV_FULL, template, section_order=order, section_visibility=visibility
             )
         )
@@ -247,7 +260,7 @@ class TemplateRuleTests(unittest.TestCase):
     def test_personal_information_is_the_header_whatever_the_order_or_eye(self):
         for template in TEMPLATES:
             with self.subTest(template=template):
-                html = cv_builder_page.generate_cv_html(
+                html = cv_builder_html.generate_cv_html(
                     CV_FULL,
                     template,
                     section_order=[*MOVABLE, "personal"],

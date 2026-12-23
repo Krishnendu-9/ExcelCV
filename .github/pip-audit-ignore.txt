@@ -7,4 +7,4 @@
 # Example (not active):
 #   # PYSEC-2099-0001 | 2099-01-01 | Only reachable via feature X, which we do not use; drop when 1.2.3 ships.
 #
-# No advisories are currently ignored.
+CVE-2026-137940 | 2026-12-23 | Pillow ImageMath divide/modulo overflow. Pillow comes in through reportlab; no code here calls ImageMath and uploads are PDF/DOCX only. No fixed release yet: drop this line when one ships.

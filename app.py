@@ -20,6 +20,8 @@ from src.auth_utils import (
     login_user,
     logout_user,
     restore_session_from_cookie,
+    revalidate_session_user,
+    revoke_session_cookie,
     set_session_cookie,
     take_oauth_nonce,
 )
@@ -51,6 +53,7 @@ except ImportError:
 
 from src.ui.compare_report import render_compare_report_page
 from src.ui.cv_builder_page import render_cv_builder_page
+from src.ui.cv_builder_state import BUILDER_MIRROR_KEY, protect_builder_widget_state
 from src.ui.layout import render_site_footer, render_top_nav
 from src.ui.my_analyses_page import render_my_analyses_page
 from src.ui.my_comparisons_page import render_my_comparisons_page
@@ -58,7 +61,7 @@ from src.ui.my_cvs_page import render_my_cvs_page
 from src.ui.report import render_report_view
 from src.ui.settings_page import render_settings_page
 from src.ui.static_pages import render_static_page
-from src.ui.ui_components import inject_back_button_sync, inject_base_css
+from src.ui.theme import inject_back_button_sync, inject_base_css
 from src.ui.upload import render_upload_page
 
 _logger = logging.getLogger(__name__)
@@ -346,22 +349,17 @@ def _inject_url_and_anchor_cleanup(
     }
     w.__excelcvPopstateHandler = function () {
         try {
-            console.log("[excelcv-popstate] fired", "url=", w.location.href, "rendered=", w.__excelcvRenderedPage);
             var u = new URL(w.location.href);
             var urlPage = (u.searchParams.get("page") || "home").toLowerCase();
             var renderedPage = String(w.__excelcvRenderedPage || "home").toLowerCase();
             var homeLike = new Set(["home", "upload", "upload-cv", ""]);
             if (homeLike.has(urlPage) && homeLike.has(renderedPage)) {
-                console.log("[excelcv-popstate] both home-like, skipping");
                 return;
             }
             if (urlPage !== renderedPage) {
-                console.log("[excelcv-popstate] mismatch -> setting __bnav and reloading");
                 u.searchParams.set("__bnav", "1");
                 w.history.replaceState(null, "", u.toString());
                 w.location.reload();
-            } else {
-                console.log("[excelcv-popstate] URL matches rendered, no reload");
             }
         } catch (pe) {
             console.error("[excelcv-popstate] handler threw:", pe);
@@ -595,7 +593,7 @@ def _show_queued_toast() -> None:
         st.success(message)
 
 
-@st.cache_resource
+@st.cache_resource(show_spinner=False)
 def _init_database() -> None:
     init_db()
 
@@ -650,9 +648,11 @@ def _handle_oauth_callback() -> None:
         _set_query_params_atomic({"page": "auth"})
         return
 
-    user = get_or_create_google_user(user_info)
+    user, error = get_or_create_google_user(user_info)
     if not user:
-        st.session_state["oauth_error"] = "Could not create your account. Please try again."
+        st.session_state["oauth_error"] = (
+            error or "Could not create your account. Please try again."
+        )
         st.session_state["page"] = "auth"
         _set_query_params_atomic({"page": "auth"})
         return
@@ -747,18 +747,21 @@ def _render_page(current_page: str) -> None:
         st.error("Something went wrong while loading this page.")
 
 
-def main() -> None:
-    """Main application entry point."""
-    st.set_page_config(
-        page_title="ExcelCV",
-        layout="wide",
-        initial_sidebar_state="collapsed",
-    )
-    _inject_chunk_load_recovery()
-    assert_session_secret_configured()
+def _prepare_run() -> str | None:
+    """Everything main() does before the header: the database, the session, URL routing.
+
+    Returns the page to render, or None when it has already rendered the sign-in page.
+    """
     _init_database()
 
+    # A builder edit can arrive with the click that leaves the builder. That run renders
+    # another page, so refresh the builder's mirror here, on every run of a session that
+    # has used the builder, before Streamlit drops the field's key at the end of the run.
+    if BUILDER_MIRROR_KEY in st.session_state:
+        protect_builder_widget_state()
+
     if st.query_params.get("_logout"):
+        revoke_session_cookie()
         logout_user()
         st.session_state["ui_toast"] = {"message": "Signed out successfully.", "icon": "👋"}
         st.session_state["_skip_cookie_restore_once"] = True
@@ -773,6 +776,11 @@ def main() -> None:
 
     if not st.session_state.pop("_skip_cookie_restore_once", False):
         restore_session_from_cookie()
+    if revalidate_session_user():
+        st.session_state["ui_toast"] = {
+            "message": "Your session ended because your account changed. Please sign in again.",
+            "icon": "🔒",
+        }
 
     _handle_oauth_callback()
     _handle_reset_token()
@@ -804,10 +812,7 @@ def main() -> None:
     # so it doesn't survive subsequent renders.
     is_browser_nav = bool(st.query_params.get("__bnav"))
     if is_browser_nav:
-        try:
-            del st.query_params["__bnav"]
-        except Exception:
-            pass
+        st.query_params.pop("__bnav", None)
     is_unauth_protected = url_page in PROTECTED_PAGES and not get_session_user()
     if is_unauth_protected:
         intended = str(url_page)
@@ -833,22 +838,13 @@ def main() -> None:
         st.session_state["support_dialog_open"] = False
         st.session_state["feedback_dialog_open"] = True
         st.session_state.pop("feedback_sent", None)
-        try:
-            del st.query_params["open_feedback"]
-        except Exception:
-            pass
-        try:
-            del st.query_params["open_support"]
-        except Exception:
-            pass
+        st.query_params.pop("open_feedback", None)
+        st.query_params.pop("open_support", None)
     elif open_support in {"1", "true", "yes"}:
         st.session_state["feedback_dialog_open"] = False
         st.session_state.pop("feedback_sent", None)
         st.session_state["support_dialog_open"] = True
-        try:
-            del st.query_params["open_support"]
-        except Exception:
-            pass
+        st.query_params.pop("open_support", None)
 
     if st.session_state.get("page") == "auth" or st.query_params.get("page") == "auth":
         if get_session_user():
@@ -869,7 +865,7 @@ def main() -> None:
             inject_base_css(_theme)
             render_auth_page(theme=_theme)
             _inject_theme_persistence(_theme)
-            return
+            return None
 
     if st.query_params.get("_clear"):
         _clear_analysis_state(clear_comparison=True)
@@ -896,6 +892,34 @@ def main() -> None:
         st.session_state["scroll_to_compare_anchor"] = True
         st.session_state[HOME_COMPARE_FOCUS_KEY] = True
         current_page = "home"
+    return current_page
+
+
+def main() -> None:
+    """Main application entry point."""
+    st.set_page_config(
+        page_title="ExcelCV",
+        layout="wide",
+        initial_sidebar_state="collapsed",
+    )
+    _inject_chunk_load_recovery()
+    assert_session_secret_configured()
+    # The steps before the header (database, session, URL handling) are guarded: if one
+    # raises, the header and nav still render, with an error in place of the page body,
+    # so the user can move on without a reload, which would sign them out.
+    setup_failed = False
+    try:
+        prepared_page = _prepare_run()
+    except Exception:
+        _logger.exception("Run set-up raised")
+        setup_failed = True
+        st.session_state.setdefault("theme", "light")
+        prepared_page = str(st.session_state.get("page") or "home")
+        if prepared_page not in APP_PAGES or prepared_page == "auth":
+            prepared_page = "home"
+    if prepared_page is None:
+        return
+    current_page = prepared_page
 
     # Defensive cleanup: stale compare-focus/nav-action state from a previous
     # page can leak into the first Resume Builder paint and briefly mark
@@ -905,26 +929,13 @@ def main() -> None:
         st.session_state.pop("scroll_to_compare_anchor", None)
         if str(st.session_state.get("nav_action_pending", "")).strip() == "compare-anchor":
             st.session_state.pop("nav_action_pending", None)
-    active_nav_label = NAV_ACTIVE_LABELS.get(current_page, "Analyze CV")
+    # Pages outside the top nav (Settings, the guides, the policy pages) highlight no
+    # link: an empty label matches no nav item in render_top_nav.
+    active_nav_label = NAV_ACTIVE_LABELS.get(current_page, "")
     if current_page in ("home", "upload", "upload-cv") and st.session_state.get(
         HOME_COMPARE_FOCUS_KEY
     ):
         active_nav_label = "Compare Resumes"
-    # Resume Tips pillar, any sub-guide article, and the Cover Letter Guide
-    # are NOT part of the top nav — none of the top-nav items should be
-    # highlighted when the reader is in one of those pages. An empty label
-    # normalizes to a non-matching page key in render_top_nav, so no nav item
-    # gets the .site-nav-item-active class.
-    from src.ui.guides import GUIDES_META as _GUIDES_META
-
-    if (
-        current_page == "resume-tips"
-        or current_page == "cover-letter-guide"
-        or current_page == "privacy-policy"
-        or current_page == "terms-of-service"
-        or current_page in _GUIDES_META
-    ):
-        active_nav_label = ""
 
     # Inject layout-critical CSS BEFORE the header and page content render.
     # Streamlit streams its response to the browser top-to-bottom; if these
@@ -977,7 +988,10 @@ def main() -> None:
         st.session_state.pop("nav_action_pending", None)
         current_page = str(st.session_state.get("page", "upload"))
 
-    _render_page(current_page)
+    if setup_failed:
+        st.error("Something went wrong while loading this page.")
+    else:
+        _render_page(current_page)
 
     _inject_theme_persistence(st.session_state["theme"])
     # Layout-critical CSS (inject_base_css, inject_compact_header_css,

@@ -1,8 +1,8 @@
 # ExcelCV — Setup Guide
 
-ExcelCV is a Streamlit application: an AI-powered CV reviewer + multi-resume comparator + resume builder + cover-letter generator, backed by SQLite for per-user persistence.
+ExcelCV is a Streamlit application: an AI-powered CV reviewer + multi-resume comparator + resume builder + cover-letter generator, backed by SQLite on one machine or Postgres behind a load balancer.
 
-> **Deploying anywhere other than your own machine? Read [KNOWN_ISSUES.md](KNOWN_ISSUES.md) first.** It lists problems left unfixed because the right fix depends on your deployment: login throttling that trusts client-supplied IP headers and lets anyone lock any account, an AI rate limit that counts actions rather than API calls, and unlimited free sign-ups.
+> **Deploying anywhere other than your own machine? Read [KNOWN_ISSUES.md](KNOWN_ISSUES.md) first.** It records what is still open (hidden text in resumes, a builder edit lost on navigation, sessions lost when a replica restarts) and how the earlier abuse problems (spoofable client addresses, account lock-out, uncounted AI calls, unlimited sign-ups) were fixed. To run the load-balanced stack, see [§9](#9-running-the-load-balanced-stack-docker).
 
 ---
 
@@ -80,33 +80,57 @@ cp .env.example .env
 
 | Variable | Purpose | Default |
 |---|---|---|
-| `GEMINI_MODEL` | Override the default Gemini model preference order. | `models/gemini-2.0-flash` |
-| `ENABLE_PERSISTENT_LOGIN` | `1` keeps users signed in across browser restarts with a signed cookie. | `0` |
+| `GEMINI_MODEL` | Main Gemini model. | `gemini-3.8-flash` |
+| `GEMINI_FALLBACK_MODEL` | Tried once when the main model is overloaded or out of quota. | `gemini-3.7-flash` |
+| `GEMINI_MAX_ATTEMPTS` | Calls per AI request, retries and fallback included (1–5). | `3` |
+| `GEMINI_TIMEOUT_SECONDS` | Timeout of each call. | `60` |
+| `ENABLE_PERSISTENT_LOGIN` | `1` keeps users signed in across reloads for 3 days with a cookie that is revoked server-side on sign-out or password change. | `0`; `1` in `docker-compose.yml` |
+| `DATABASE_URL` | SQLAlchemy URL. Use Postgres (`postgresql+psycopg://…`) when more than one process serves the app. | `sqlite:///data/excelcv.db` |
+| `TRUSTED_PROXY_HOPS` | Proxies you control in front of the app. `0` ignores `X-Forwarded-For` entirely; behind the bundled HAProxy, `1`. | `0` |
+| `TRUSTED_PROXY_CIDRS` | Optional comma-separated proxy address ranges; `X-Forwarded-For` is then read only from them. | *(empty)* |
 
 ### Optional - Production Safety Guardrails
 
 These env vars are optional. If unset, the app uses safe defaults.
 
-#### Auth throttling (login + forgot password)
+#### Auth throttling (login, forgot password, sign-up)
+
+Counters are rows in the database, shared by every replica. A *client* is the address from
+`TRUSTED_PROXY_HOPS` above.
 
 | Variable | Purpose | Default |
 |---|---|---|
-| `AUTH_LOGIN_WINDOW_SECONDS` | Time window for failed-login counting. | `600` |
-| `AUTH_LOGIN_MAX_ATTEMPTS` | Max failed logins in the window before temporary lockout. | `5` |
-| `AUTH_LOGIN_LOCK_SECONDS` | Temporary lockout duration after exceeding login limit. | `900` |
-| `AUTH_RESET_WINDOW_SECONDS` | Time window for forgot-password request counting. | `1800` |
-| `AUTH_RESET_MAX_ATTEMPTS` | Max reset requests in the window. | `3` |
+| `AUTH_LOGIN_WINDOW_SECONDS` | Window for counting failed logins. | `900` |
+| `AUTH_LOGIN_MAX_ATTEMPTS` | Failed logins per account from one client before that client must wait. | `5` |
+| `AUTH_LOGIN_CLIENT_MAX_ATTEMPTS` | Failed logins per client, any account. | `30` |
+| `AUTH_LOGIN_ACCOUNT_SLOWDOWN_AFTER` | Failures on one account from all clients after which each attempt waits 2 s. Accounts are never locked. | `20` |
+| `AUTH_RESET_WINDOW_SECONDS` | Window for counting reset requests. | `1800` |
+| `AUTH_RESET_MAX_ATTEMPTS` | Reset requests per account from one client. | `3` |
+| `AUTH_RESET_CLIENT_MAX_ATTEMPTS` | Reset requests per client, any account. | `10` |
+| `AUTH_RESET_ACCOUNT_MAX_EMAILS` | Reset emails one account can receive in the window. | `10` |
+| `AUTH_SIGNUP_MAX_PER_HOUR` | New accounts per client per hour. | `5` |
 
 #### Gemini API usage guardrails
 
+Every API call is counted, retries included.
+
 | Variable | Purpose | Default |
 |---|---|---|
-| `GEMINI_RATE_WINDOW_SECONDS` | Rate-limit window for AI requests per user/session. | `60` |
-| `GEMINI_MAX_REQUESTS_PER_WINDOW` | Max AI requests allowed in the window. | `20` |
-| `GEMINI_MAX_CV_CHARS` | Longest CV text accepted. Longer CVs are rejected with a message; anything accepted is sent to the model whole. The default is four A4 pages of text packed edge to edge at 10 pt, beyond any real resume (derivation in `src/gemini_client.py`). | `26624` |
+| `GEMINI_RATE_WINDOW_SECONDS` | Window for the two limits below. | `60` |
+| `GEMINI_MAX_REQUESTS_PER_WINDOW` | API calls per signed-in user or guest session. | `20` |
+| `GEMINI_MAX_REQUESTS_PER_CLIENT_WINDOW` | API calls per client address, all sessions together. | `40` |
+| `GEMINI_DAILY_BUDGET` | API calls per day for the whole app: a ceiling on the bill. | `2000` |
+| `ANALYSIS_MAX_PER_MINUTE` | Analyses per user or guest session per minute, with or without AI. | `30` |
+| `ANALYSIS_MAX_PER_MINUTE_PER_CLIENT` | Analyses per client address per minute. | `60` |
+
+Input caps, checked before any parsing or API call:
+
+| Variable | Purpose | Default |
+|---|---|---|
+| `GEMINI_MAX_CV_CHARS` | Longest CV text accepted. Longer CVs are rejected with a message; anything accepted is sent to the model whole. The default is four A4 pages of text packed edge to edge at 10 pt, beyond any real resume (derivation in `src/input_limits.py`). | `26624` |
 | `GEMINI_MAX_JD_CHARS` | Longest job description accepted, for both analysis and cover letters. Same rule: rejected if longer, never silently cut. | `40000` |
 | `GEMINI_MAX_FILE_SIZE_BYTES` | File-size guardrail for analysis. Can only **lower** the 2 MB upload cap; a larger value has no effect. | `2097152` |
-| `GEMINI_ANALYSIS_MAX_OUTPUT_TOKENS` | Max output tokens requested for analysis response. | `2400` |
+| `GEMINI_ANALYSIS_MAX_OUTPUT_TOKENS` | Most output tokens the AI-subscore call may return. | `1024` |
 
 ### Optional — Google OAuth ("Continue with Google" button)
 
@@ -136,6 +160,7 @@ Skip if you don't need the "Forgot password?" flow.
 | `SMTP_PASSWORD` | SMTP password. For Gmail, use an **[App Password](https://myaccount.google.com/apppasswords)**, not your account password. | *(empty)* |
 | `SMTP_FROM` | "From" address. Falls back to `SMTP_USER` if blank. | *(empty)* |
 | `SMTP_ENCRYPTION` | `tls`, `ssl`, or empty for plain. | `tls` |
+| `SUPPORT_EMAIL` | The support inbox. Users see it in the Support dialog and page, the privacy policy and the terms; contact and feedback messages are delivered to it, and replies to acknowledgement emails go to it. | `excelcv.support@gmail.com` |
 
 If `SMTP_USER` is empty, the reset-password flow silently no-ops (the UI still says "if that email is registered, a link has been sent" so users don't learn which addresses exist).
 
@@ -158,7 +183,7 @@ Local URL:    http://localhost:8501
 Network URL:  http://<your-LAN-ip>:8501
 ```
 
-Open the Local URL in your browser. On first run the SQLite database is auto-created at [`data/excelcv.db`](../data/excelcv.db) with all 5 tables (`users`, `cvs`, `analyses`, `comparisons`, `password_reset_tokens`).
+Open the Local URL in your browser. On first run the SQLite database is created at `data/excelcv.db` and brought to the latest schema by the Alembic migrations in [`migrations/`](../migrations/): `users`, `cvs`, `analyses`, `comparisons`, `password_reset_tokens`, `user_sessions` and `rate_limit_counters`.
 
 ### Useful runtime knobs
 
@@ -174,7 +199,8 @@ Auto-rerun on save is a development setting and is not committed. Turn it on for
 
 ## 5) Data & Storage
 
-- **Database**: a single SQLite file at `data/excelcv.db`. Auto-created on first app startup by [`src/database.py`](../src/database.py) `init_db()`. Per-user data (saved resumes, analyses, comparisons) survives logout.
+- **Database**: a single SQLite file at `data/excelcv.db` unless `DATABASE_URL` says otherwise. [`src/database.py`](../src/database.py) `init_db()` runs the Alembic migrations to the latest version at startup; a database created before migrations existed is recognised and stamped first. Per-user data (saved resumes, analyses, comparisons) survives logout.
+- **Migrations**: after changing a model in `src/database.py`, run `py -3 -m alembic revision --autogenerate -m "what changed"`, review the file it writes under `migrations/versions/`, and check with `py -3 -m alembic check`.
 - **WAL mode**: connections use SQLite's write-ahead log (`journal_mode=WAL`, `busy_timeout` 15 s), so concurrent sessions do not block each other on reads. This creates `excelcv.db-wal` and `excelcv.db-shm` next to the database while the app runs.
 - **Gitignored**: `data/*.db` and the `-wal` / `-shm` / `-journal` side files are in `.gitignore`, so your local data is never committed.
 - **Backup**: the file isn't in version control. **Stop the app first**: while it runs, recent writes may still sit in `excelcv.db-wal`, and copying only `excelcv.db` would miss them. Then copy it:
@@ -185,7 +211,7 @@ Auto-rerun on save is a development setting and is not committed. Turn it on for
   # macOS / Linux
   cp data/excelcv.db data/excelcv.db.bak
   ```
-- **Reset to a clean DB**: stop the app, delete `data/excelcv.db`, restart. `init_db()` will recreate empty tables. (Warning: this wipes all accounts + saved data.)
+- **Reset to a clean DB**: stop the app, delete `data/excelcv.db`, restart. `init_db()` will recreate the empty schema. (Warning: this wipes all accounts + saved data.)
 
 ---
 
@@ -194,9 +220,12 @@ Auto-rerun on save is a development setting and is not committed. Turn it on for
 ```
 app.py                        — Main router, page dispatch, auth gating, theme
 src/
-  auth_utils.py               — Session cookies, password hashing, login/logout
-  database.py                 — SQLAlchemy models (User, CV, Analysis, Comparison, ...)
-  gemini_client.py            — Gemini API calls (CV analysis)
+  auth_utils.py               — Sessions, password hashing, login/reset/sign-up throttling
+  database.py                 — SQLAlchemy models and engine (SQLite or Postgres)
+  llm.py                      — The only Gemini caller: retries, fallback, cost limits
+  rate_limit.py               — Database-backed rate limits shared by every replica
+  client_identity.py          — Client address, trusting only configured proxies
+  input_limits.py             — CV / job-description / file-size caps
   prompt_fence.py             — Delimiter fencing for untrusted prompt input
   pdf_utils.py                — PDF (pypdf) and DOCX text extraction
   oauth_utils.py              — Google OAuth state and token exchange
@@ -204,6 +233,8 @@ src/
   config.py                   — .env loading, SESSION_SECRET guard, MAX_FILE_MB
   cover_letter/               — Cover letter page + service
   services/
+    analysis.py               — analyze_cv(): computed scores, AI subscores, insights
+    scoring.py                — The rule-based metrics
     pdf_generator.py          — Saved-CV PDF export (ReportLab)
     comparison_pdf.py         — Compare-resumes PDF export
     reporting.py              — Analysis report PDF / Markdown
@@ -213,6 +244,10 @@ src/
     report.py                 — Single-CV analysis report view
     compare_report.py         — Ranked comparison results page
     cv_builder_page.py        — Resume Builder workspace
+    cv_builder_state.py       — Builder session state, load and collect
+    cv_builder_forms.py       — Builder per-section forms
+    cv_builder_html.py        — CV HTML for the builder preview and PDF
+    cv_builder_assets.py      — Builder CSS and JavaScript
     my_cvs_page.py            — Saved resumes list
     my_analyses_page.py       — Saved analyses list
     my_comparisons_page.py    — Saved comparisons list
@@ -221,6 +256,9 @@ src/
     layout.py                 — Top nav, footer, theme toggle
     theme.py, css_injection.py, css_generators.py
                               — Theme + CSS injection helpers
+migrations/                   — Alembic schema migrations
+deploy/haproxy.cfg            — Load balancer: sticky sessions, rate limits, headers
+Dockerfile, docker-compose.yml — App image; HAProxy + 3 replicas + Postgres
 docs/
   excelcv.md                  — Architecture overview
   compareCV.md                — Compare Resumes feature reference
@@ -238,7 +276,7 @@ docs/
 
 **`ImportError: No module named ...`** — re-run `pip install -r requirements.txt`. If you used a venv, make sure it's activated.
 
-**Gemini calls fail with quota / 429** — the free tier has rate limits (~15 requests/min on `gemini-2.0-flash`). The Compare Resumes flow detects this mid-run and short-circuits remaining files; see [docs/compareCV.md §12](compareCV.md) for details.
+**AI subscores say "unavailable"** — the computed scores are still shown; only the AI assessment failed. The message says why: no API key, the app's own rate limit, or Google's quota (429). A 429 moves straight to `GEMINI_FALLBACK_MODEL`. The server log has one line per call with the model, attempt and error code.
 
 **Google OAuth redirect mismatch** — `GOOGLE_REDIRECT_URI` must exactly match a value registered in Google Cloud Console **including trailing slash, port, and scheme**. The default `http://localhost:8501` (no trailing slash) is what Streamlit serves locally.
 
@@ -254,7 +292,62 @@ docs/
 
 ---
 
-## 8) What's Not Set Up Yet
+## 8) Tests and checks
 
-- **Coverage is growing but still not complete** — `tests/` covers auth/session helpers, the session-secret guard, OAuth state binding, prompt fencing, scoring core, analysis runner paths, the cover-letter pipeline, compare/upload helpers, SQLite settings and committed configuration. Run with `py -3 -m unittest discover -s tests -p "test_*.py" -q`. CI also runs ruff, mypy (UI pages excluded) and pip-audit. Large UI flows are still mostly manual: Playwright is installed for the resume builder's PDF export, but no browser-driven end-to-end tests exist yet.
-- **No production deployment config** — the app runs locally on port 8501. `SESSION_SECRET` is already enforced at startup. For deployment you would still need to harden the SMTP / OAuth secrets handling, fix login throttling for your proxy setup (see [KNOWN_ISSUES.md §1](KNOWN_ISSUES.md#1-login-and-password-reset-throttling-trusts-spoofable-headers-and-can-lock-out-any-account)), and put SQLite behind a proper backup story (or migrate to Postgres via SQLAlchemy's connection string).
+```bash
+py -3 -m pip install -r requirements-dev.txt
+py -3 -m pytest                       # every test, against a throwaway database
+py -3 -m pytest --cov --cov-report=term-missing
+ruff check app.py src tests
+mypy app.py src
+pip-audit
+```
+
+`tests/conftest.py` points `DATABASE_URL` at a temporary directory and blanks
+`GOOGLE_API_KEY` before anything is imported, so the suite never touches `data/excelcv.db`
+or calls Gemini. CI runs all of the above plus a Docker build.
+
+Streamlit's AppTest drives the pages in-process but runs no CSS or JavaScript, so it
+cannot see layout. For that there is a browser check, run by hand against a running app
+(best without a Gemini key, since it runs two analyses):
+
+```bash
+py -3 -m streamlit run app.py                       # in one terminal
+py -3 scripts/ui_check.py --url http://localhost:8501  # in another
+```
+
+It signs up a throwaway account, analyses and compares two generated resumes, and visits
+every page in the top nav at 390, 1024 and 1440px in light and dark. It saves a
+screenshot of each under `ui-check/` (gitignored) and fails if a page shows an error, is
+wider than the window, or has a header that overlaps or runs off screen, or if the
+narrow-screen Menu is missing or does not work. Run it after any change to the CSS and
+before upgrading Streamlit: the CSS targets Streamlit's own page structure, which is why
+`requirements.txt` pins Streamlit to one minor version. It is not in CI, which has no
+running app.
+
+Not covered by either: the resume builder's drag-and-drop and the cookie JavaScript.
+
+---
+
+## 9) Running the load-balanced stack (Docker)
+
+```bash
+cp .env.example .env     # set GOOGLE_API_KEY, SESSION_SECRET, POSTGRES_PASSWORD
+                         # and STREAMLIT_COOKIE_SECRET
+docker compose up --build
+```
+
+Then open http://localhost:8080. What runs:
+
+| Service | What it does |
+|---|---|
+| `lb` | HAProxy 3.2, the only published port. Balances by least connections with a sticky cookie (Streamlit keeps each tab's session in one process), health-checks `/_stcore/health`, drops floods per client address (connections, request rate, oversized bodies), replaces client-sent forwarding headers with its own, and adds security headers (CSP, `X-Frame-Options`, `nosniff`, HSTS once TLS is on). See [deploy/haproxy.cfg](../deploy/haproxy.cfg). |
+| `app1`–`app3` | The app, non-root, read-only filesystem, no Linux capabilities, 1 GB / 1 CPU each, `TRUSTED_PROXY_HOPS=1`. |
+| `migrate` | Runs `alembic upgrade head` once; the replicas start only after it succeeds. |
+| `db` | Postgres 17 with a named volume. Sessions, rate-limit counters and one-time OAuth state live here, so the replicas share them. |
+
+To add TLS, mount a certificate directory into the `lb` service and switch the commented
+`bind` line in `deploy/haproxy.cfg`. Set `GOOGLE_REDIRECT_URI` to the public address. To
+scale, add `app4` to `docker-compose.yml` and a matching `server` line to the config.
+
+Limits that remain are in [KNOWN_ISSUES.md](KNOWN_ISSUES.md), §10 and §11 in particular.

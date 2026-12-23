@@ -14,7 +14,7 @@ QUANTIFYING_IMPACT_THRESHOLDS: Tuple[int, int] = (70, 50)
 REPETITION_THRESHOLDS: Tuple[int, int] = (80, 60)
 SPELLING_GRAMMAR_THRESHOLDS: Tuple[int, int] = (90, 70)
 
-# ATS Parse Rate - Text Length Thresholds
+# Text Extraction (ats_parse_rate) - Text Length Thresholds
 ATS_PARSE_TEXT_LENGTH_GOOD = 800  # characters
 ATS_PARSE_TEXT_LENGTH_MODERATE = 400
 ATS_PARSE_TEXT_LENGTH_POOR = 100
@@ -25,7 +25,6 @@ ATS_PARSE_BASE_SCORE_VERY_POOR = 20
 ATS_PARSE_SECTION_BONUS = 10  # Bonus for having standard sections
 
 # Quantifying Impact - Scoring Parameters
-QUANTIFY_MIN_LINE_LENGTH = 10  # Minimum line length to consider
 QUANTIFY_BASE_SCORE = 40  # Base score (minimum)
 QUANTIFY_SCORE_MULTIPLIER = 0.6  # Multiplier for percentage
 
@@ -35,12 +34,10 @@ REPETITION_VERB_REPEAT_THRESHOLD = 3  # Flag verbs repeated >= this many times
 REPETITION_PENALTY_PER_EXTRA = 12  # Score penalty per extra repeat beyond threshold-1
 REPETITION_MAX_FLAGGED_DISPLAY = 8  # Max repeated words to show in UI
 
-# Spelling & Grammar - Penalty Values
+# Formatting & Punctuation (spelling_grammar) - Penalty Values
 SPELLING_BASE_SCORE = 100
 SPELLING_DOUBLE_SPACE_PENALTY_PER_INSTANCE = 2
 SPELLING_DOUBLE_SPACE_MAX_PENALTY = 15
-SPELLING_PUNCTUATION_PENALTY_PER_INSTANCE = 2
-SPELLING_PUNCTUATION_MAX_PENALTY = 10
 SPELLING_ALL_CAPS_THRESHOLD = 3  # More than this many all-caps words
 SPELLING_ALL_CAPS_MIN_LENGTH = 4  # Minimum length for all-caps penalty
 SPELLING_ALL_CAPS_MAX_PENALTY = 10
@@ -236,12 +233,6 @@ SECTION_KEYWORDS: Dict[str, list] = {
     "summary": ["summary", "objective", "profile", "about me", "professional summary"],
 }
 
-# Metric Status Values
-STATUS_OK = "ok"
-STATUS_WARN = "warn"
-STATUS_ERROR = "error"
-STATUS_LOCK = "lock"
-
 # Score Bounds
 MIN_SCORE = 0
 MAX_SCORE = 100
@@ -372,20 +363,21 @@ WORD_SYNONYMS: Dict[str, list] = {
 }
 
 
-def get_metric_thresholds(metric_name: str) -> Tuple[int, int]:
-    """
-    Get status thresholds for a specific metric.
+# Colour bands for a comparison's Issues column: totals from
+# src/ui/common.report_issue_counts(), summed over the report's four groups. Measured on
+# sample resumes against one job description (2026-12-23), these put each resume's Issues
+# colour in the same band as its score colour: strong resumes (score 80+) had about 13
+# issues, a mid one (73) had 24, weak ones (under 60) had 31 or more. Most of a total is
+# missing skills and keywords, which grow with the job description, so treat the bands as
+# a guide, not a grade.
+ISSUES_GREEN_MAX = 15
+ISSUES_AMBER_MAX = 30
 
-    Args:
-        metric_name: Name of the metric (e.g., "ats_parse_rate", "quantifying_impact")
 
-    Returns:
-        Tuple of (ok_min, warn_min) thresholds
-    """
-    thresholds_map = {
-        "ats_parse_rate": ATS_PARSE_RATE_THRESHOLDS,
-        "quantifying_impact": QUANTIFYING_IMPACT_THRESHOLDS,
-        "repetition": REPETITION_THRESHOLDS,
-        "spelling_grammar": SPELLING_GRAMMAR_THRESHOLDS,
-    }
-    return thresholds_map.get(metric_name.lower(), (80, 60))
+def issue_tier(issues: int) -> str:
+    """Return "good", "medium" or "high" for an issue total; fewer is better."""
+    if issues <= ISSUES_GREEN_MAX:
+        return "good"
+    if issues <= ISSUES_AMBER_MAX:
+        return "medium"
+    return "high"

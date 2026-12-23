@@ -62,7 +62,7 @@ Route keys:
 
 The dedicated report page (`render_compare_report_page`) sets two session-state hints on every render:
 
-- `scroll_to_compare_anchor = True` — consumed by `render_upload_page` to scroll to the compare section.
+- `scroll_to_compare_anchor = True` — consumed by `render_upload_page` to scroll to the compare section. The scroll script is drawn into a placeholder that exists on every run (`compare_scroll_slot`). Streamlit tells elements apart by position, so a script present on only one run would shift the compare form on the next, remount it, and empty a job description that was typed but not yet sent, for example when files are dropped on the uploader right after typing. `tests/test_home_layout_stability.py` guards this.
 - `home_nav_focus_compare = True` — read by the nav highlighter so "Compare Resumes" stays active.
 
 Combined effect: pressing **browser Back** from the report lands the user back on the home page **at the compare section**, with the correct nav tab highlighted — no "Back to Compare" button needed (it was removed). An explicit click on the **Analyze CV** nav clears both flags so a deliberate nav choice isn't overridden by stale return-to-compare state.
@@ -151,7 +151,7 @@ Streamlit's `UploadedFile.getvalue()` can return empty bytes on the very first f
 Per file (sequential, in order):
 
 1. Extract text (`extract_cv_text`)
-2. Run LLM analysis (`analyze_cv_with_gemini`)
+2. Run the computed analysis (`analyze_cv(..., with_ai=False)`: no Gemini call per resume, so a comparison costs no AI quota)
 3. Normalize/scalar values:
    - final score
    - JD alignment
@@ -159,7 +159,7 @@ Per file (sequential, in order):
    - sections score
    - issue count
    - top missing skills
-4. Stash the full analysis dict under the row's `_analysis` key so the report page can render drill-down details without re-running Gemini.
+4. Stash the full analysis dict under the row's `_analysis` key so the report page can render drill-down details without re-running the analysis.
 
 Output row fields (display):
 
@@ -167,7 +167,7 @@ Output row fields (display):
 - `Resume`
 - `Final Score`
 - `JD Alignment`
-- `ATS Parse`
+- `ATS Parse` (shown as **Text Extraction**; the stored key keeps the old name so saved comparisons still open)
 - `Sections`
 - `Issues`
 - `Top Missing Skills`
@@ -184,11 +184,11 @@ Sorting:
 
 ### Why sequential, not parallel
 
-Parallelizing the per-file Gemini calls would shave wall-clock time but would also defeat the quota short-circuit (§ 12) — if file N hits a 429, files N+1..end can only be skipped *if* they haven't been submitted yet. Sequential keeps that contract simple.
+Each file is CPU work in this process, and every analysis is charged against the per-user and per-client analysis rate limits (`charge_analysis()`). Running them in order keeps a five-file comparison from occupying five threads of a replica at once, and lets the run stop cleanly at the file that hits the limit (§ 12).
 
 ### Progress callback contract
 
-`progress_callback(file_name, idx_1_based, total, status)` is invoked before each file (`"running"`), after success (`"done"`), after failure (`"error"`), and for any files skipped due to a prior quota error (`"skipped"`). Errors inside the callback are swallowed so a UI bug never breaks the run. The upload page uses this to stream per-file status into a live progress card while the run is in flight.
+`progress_callback(file_name, idx_1_based, total, status)` is invoked before each file (`"running"`), after success (`"done"`), after failure (`"error"`), and for any files skipped after the rate limit was reached (`"skipped"`). Errors inside the callback are swallowed so a UI bug never breaks the run. The upload page uses this to stream per-file status into a live progress card while the run is in flight.
 
 ---
 
@@ -246,10 +246,10 @@ All result rendering lives on the dedicated `compare-report` page (`src/ui/compa
      - `★ TOP MATCH · RANK #1` pill
      - Resume name + score `XX / 100`
      - Progress bar
-     - Per-metric chips (JD Alignment, ATS Parse, Sections, Issues)
+     - Per-metric chips (JD Alignment, Text Extraction, Sections, Issues)
      - Top missing skills chips
 4. **Per-resume drill-down expanders** (full-width below the primary section) — each row gets one, in current sort order. Each contains:
-   - Per-metric tiles (JD Alignment, ATS Parse, Sections, Issues)
+   - Per-metric tiles (JD Alignment, Text Extraction, Sections, Issues)
    - Summary text (from the stashed `_analysis` dict)
    - Top missing skills chips
    - Suggestions list (top 6)
@@ -261,12 +261,12 @@ All result rendering lives on the dedicated `compare-report` page (`src/ui/compa
 
 Custom HTML (`_render_comparison_table_html`), not `st.dataframe` — needed for per-row tinting, color-coded score cells, and inline meters that `st.dataframe` can't produce.
 
-Columns: `Rank · Resume · Final · JD Align · ATS Parse · Sections · Issues` (Top Missing Skills was dropped from the table to keep it readable at column width; it survives in CSV export and in the drill-down expanders).
+Columns: `Rank · Resume · Final · JD Align · Text Extraction · Sections · Issues` (Top Missing Skills was dropped from the table to keep it readable at column width; it survives in CSV export and in the drill-down expanders).
 
 Per-cell behavior:
 
-- **Score cells** (Final / JD Align / ATS Parse / Sections): inline meter (fixed-width track + tier-colored fill) + numeric value. Color tiers: green ≥ 80, amber 60–79, red < 60. `currentColor` on the fill auto-matches the number color.
-- **Issues**: inverse coloring (low is good) — green ≤ 5, amber 6–15, red > 15. No meter (not a 0–100 scale).
+- **Score cells** (Final / JD Align / Text Extraction / Sections): inline meter (fixed-width track + tier-colored fill) + numeric value. Color tiers: green ≥ 80, amber 60–79, red < 60. `currentColor` on the fill auto-matches the number color.
+- **Issues**: inverse coloring (low is good) — green ≤ 15, amber 16–30, red > 30 (`ISSUES_GREEN_MAX` / `ISSUES_AMBER_MAX` in `src/services/scoring_constants.py`, shared with the comparison PDF). No meter (not a 0–100 scale). The count is `issue_count()`: the same total the single-resume report's score card shows, summed over its four groups.
 - **Winner row**: identity-based ★ pill in the rank cell + green left border + faint green row tint. **Decoupled from the user's sort choice** — the star always belongs to the *true* top match (resume at index 0 of the unsorted comparison rows, which the Top Match card on the right is showing). If the user re-sorts to "Final Score (low → high)" and the true top match drops to row 3, it still shows `★ 3` with the green tint there.
 
 ### Sort selector
@@ -307,16 +307,15 @@ When the run was attempted but no rows were produced:
 When issues occur:
 
 - `comparison_errors` shown as warning list below the actions row
-- `comparison_warnings` shown as info list (e.g. skipped duplicates, quota short-circuit)
+- `comparison_warnings` shown as info list (e.g. skipped duplicates, files skipped at the rate limit)
 
 ---
 
 ## 10) Clear/Reset Behavior
 
-Two helpers handle compare cleanup; the lifecycle ownership lives in `app_utils.py`:
+Compare cleanup lives in `app_utils.py`:
 
 - `_clear_comparison_run_artifacts()` (app_utils) — pops `comparison_results`, `comparison_errors`, `comparison_warnings`, `comparison_signature`, `comparison_attempted`. Leaves form inputs alone. Used by both the form (on input change) and the report page (`Clear results`).
-- `_clear_comparison_session_state()` (upload.py) — full reset: calls the helper above AND clears `compare_upload_warnings`, `compare_upload_hydration_retries`, `compare_jd`, `compare_selected_files`, `compare_cvs_rev`, and any `compare_cvs_input_*` widget keys.
 - `_clear_analysis_state(clear_comparison=True)` (app_utils) — uses the unified helper internally so the lifecycle stays consistent across analyze/compare flows.
 - `logout_user()` (auth_utils) — clears every transient compare key including `comparison_attempted`, `compare_upload_warnings`, and `compare_upload_hydration_retries`. **Persisted records in the `comparisons` table survive logout** — they're per-user, so on next sign-in the same user sees their full history on the My Comparisons page.
 
@@ -384,12 +383,12 @@ All compare styling is centralized in `src/ui/css_injection.py` except the My Co
 ## 12) Known Constraints
 
 - Streamlit reruns the script on interactions; navigation is optimized but not true SPA behavior.
-- Sequential model calls — see § 7 for the quota-driven rationale.
+- Sequential analyses — see § 7 for the rationale.
 - Saved comparisons are per-user and listed on the My Comparisons page, but there is no shareable permalink yet (a saved record can only be opened by its owner, not via a URL).
 
-### Gemini rate-limit (quota) short-circuit
+### Rate-limit stop
 
-If `analyze_cv_with_gemini` raises a 429 / quota / "resource exhausted" error mid-run, every remaining file is short-circuited as `skipped` rather than burning more quota. Both the per-file error list and a top-level warning explain what happened, and the progress UI shows the affected files as `skipped (rate limit)`.
+If `analyze_cv` raises `RateLimitExceeded` mid-run (the analysis limit in `src/services/analysis.py`), every remaining file is marked `skipped` instead of being tried one by one. Both the per-file error list and a top-level warning explain what happened ("try them again in a minute"), and the progress UI shows the affected files as `skipped (rate limit)`.
 
 ---
 
@@ -460,6 +459,6 @@ Shipped:
 
 Open / future:
 
-- Optional bounded parallelism (e.g. 2 workers) with quota-aware batching to cut wall-clock time without losing the short-circuit guarantee.
+- Optional bounded parallelism (e.g. 2 workers) once the per-replica CPU budget is measured.
 - Permalink/share for saved comparisons (currently they're listed per-user but not shareable; would need a snapshot-style URL).
 - Browser-side print stylesheet as a lighter alternative to the ReportLab PDF.

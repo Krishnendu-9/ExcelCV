@@ -2,7 +2,7 @@ import unittest
 from dataclasses import dataclass
 from unittest.mock import patch
 
-from src import gemini_client
+from src import llm
 from src.cover_letter import generator
 from src.cover_letter.models import CoverLetterDraft
 from src.cover_letter.service import generate_cover_letter
@@ -105,10 +105,10 @@ class CoverLetterPipelineTests(unittest.TestCase):
         with (
             patch("src.cover_letter.service.extract_cv_text", return_value=cv_text),
             patch("src.cover_letter.service.build_cover_letter_docx", return_value=b"DOCX"),
-            patch.object(generator, "get_api_key", return_value="test-key"),
-            patch.object(generator, "genai"),
-            patch.object(generator, "_generate_json", return_value=payload) as m_json,
-            patch.object(gemini_client, "_enforce_gemini_rate_limit"),
+            patch.object(
+                llm, "generate_json", return_value=generator.CoverLetterPayload(**payload)
+            ) as m_json,
+            patch.object(llm, "charge_ai_call"),
         ):
             try:
                 result = generate_cover_letter(
@@ -121,7 +121,7 @@ class CoverLetterPipelineTests(unittest.TestCase):
                 self.fail(f"a cover letter without a job description was rejected: {exc}")
 
         self.assertEqual(result.docx_bytes, b"DOCX")
-        prompt = m_json.call_args[0][1]
+        prompt = m_json.call_args[0][0]
         self.assertRegex(
             prompt, r"BEGIN_JOB_DESCRIPTION_(\w+)\nNot provided\.\nEND_JOB_DESCRIPTION_\1"
         )

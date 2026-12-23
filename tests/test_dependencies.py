@@ -33,6 +33,11 @@ class NoCloudProjectIdTests(unittest.TestCase):
                 hits.append(str(path.relative_to(REPO_ROOT)))
         self.assertEqual(hits, [])
 
+    def test_streamlit_is_pinned_to_one_minor_version(self) -> None:
+        """The UI's CSS targets Streamlit's page structure, which minor releases change."""
+        text = (REPO_ROOT / "requirements.txt").read_text(encoding="utf-8")
+        self.assertRegex(text, r"(?m)^streamlit(~=\d+\.\d+\.\d+|==\d+\.\d+\.\d+)$")
+
     def test_requirements_comment_keeps_the_api_key_pointer(self) -> None:
         text = (REPO_ROOT / "requirements.txt").read_text(encoding="utf-8")
         self.assertIn("https://aistudio.google.com/api-keys", text)

@@ -18,7 +18,7 @@ import re
 import unittest
 from unittest import mock
 
-from src.ui import cv_builder_page
+from src.ui import cv_builder_assets, cv_builder_html
 
 
 def _function_body(js: str, name: str) -> str:
@@ -50,13 +50,13 @@ def _function_body(js: str, name: str) -> str:
 
 
 def _bridge_js() -> str:
-    with mock.patch.object(cv_builder_page.components, "html") as html:
-        cv_builder_page._inject_realtime_js()
+    with mock.patch.object(cv_builder_assets.components, "html") as html:
+        cv_builder_assets._inject_realtime_js()
     return html.call_args.args[0]
 
 
 def _preview_js() -> str:
-    page = cv_builder_page.generate_cv_html({})
+    page = cv_builder_html.generate_cv_html({})
     return page[page.rindex("<script>") :]
 
 

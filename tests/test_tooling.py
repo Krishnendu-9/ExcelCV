@@ -36,7 +36,19 @@ class ToolingTests(unittest.TestCase):
 
     def test_runner_image_is_pinned(self) -> None:
         runs_on = re.findall(r"(?m)^\s+runs-on: (\S+)\s*$", self._ci())
-        self.assertEqual(runs_on, ["ubuntu-26.04"])
+        self.assertTrue(runs_on)
+        self.assertEqual(set(runs_on), {"ubuntu-26.04"})
+
+    def test_ci_runs_the_suite_with_pytest_and_checks_migrations(self) -> None:
+        ci = self._ci()
+        self.assertIn("python -m pytest --cov", ci)
+        self.assertIn("python -m alembic check", ci)
+
+    def test_ci_checks_the_deployment_files(self) -> None:
+        ci = self._ci()
+        self.assertIn("haproxy -c -f", ci)
+        self.assertIn("docker compose config", ci)
+        self.assertIn("docker build", ci)
 
     def test_one_formatter_ruff_format(self) -> None:
         pre_commit = (REPO_ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")

@@ -1,6 +1,7 @@
 """Analysis execution: single CV, multi-resume comparison, and DB auto-save."""
 
 import hashlib
+import logging
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -8,16 +9,11 @@ import streamlit as st
 
 from src.auth_utils import get_session_user
 from src.config import MAX_FILE_BYTES, MAX_FILE_MB
-from src.gemini_client import analyze_cv_with_gemini
-from src.pdf_utils import extract_cv_text, parse_confidence_chip
+from src.pdf_utils import extract_cv, parse_confidence_chip
+from src.rate_limit import RateLimitExceeded
+from src.services.analysis import analyze_cv
 from src.ui.app_utils import _coerce_score, _normalize_missing_skills, _sanitize_cv_filename
 from src.ui.common import issue_count
-
-
-def _is_quota_message(message: str) -> bool:
-    """Detect Gemini rate-limit / quota signatures in an error string."""
-    text = (message or "").lower()
-    return "429" in text or "rate limit" in text or "quota" in text or "resource exhausted" in text
 
 
 def _uploaded_file_sha256(uploaded_cv: Any) -> str:
@@ -73,10 +69,11 @@ def run_single_analysis(
 
         cv_name = getattr(uploaded_cv, "name", "resume.pdf")
         try:
-            cv_text = extract_cv_text(uploaded_cv, cv_name)
+            extracted = extract_cv(uploaded_cv, cv_name)
         except ValueError as exc:
             st.error(str(exc))
             return None
+        cv_text = extracted.text
 
         # Parse confidence chip first — it's the at-a-glance signal.
         ext = Path(cv_name).suffix.lower()
@@ -89,14 +86,15 @@ def run_single_analysis(
         with st.expander("Preview extracted resume text"):
             st.write(preview)
 
-        with st.spinner(f"Analyzing {uploaded_cv.name} with Gemini..."):
+        with st.spinner(f"Analyzing {uploaded_cv.name}..."):
             try:
-                analysis = analyze_cv_with_gemini(
+                analysis = analyze_cv(
                     cv_text=cv_text,
                     job_desc=job_description,
                     file_name=cv_name,
                     file_size_bytes=getattr(uploaded_cv, "size", 0),
                 )
+                analysis["hidden_text"] = extracted.hidden
                 return (analysis, cv_text)
             except (RuntimeError, ValueError) as exc:
                 st.error(str(exc))
@@ -104,7 +102,11 @@ def run_single_analysis(
 
 
 def _analyze_cv_payload(job_description: str, uploaded_cv) -> Tuple[Dict[str, Any], str]:
-    """Extract CV text and run model analysis for one file."""
+    """Extract CV text and run the computed analysis for one file (no Gemini call).
+
+    A comparison ranks on computed scores only, so asking Gemini for subscores here
+    would spend up to five API calls per comparison on numbers nothing shows.
+    """
     if not job_description.strip():
         raise ValueError("Please provide a job description.")
     if uploaded_cv is None:
@@ -113,14 +115,16 @@ def _analyze_cv_payload(job_description: str, uploaded_cv) -> Tuple[Dict[str, An
         raise ValueError(f"{uploaded_cv.name} is too large. Max {MAX_FILE_MB}MB.")
 
     cv_name = getattr(uploaded_cv, "name", "resume.pdf")
-    cv_text = extract_cv_text(uploaded_cv, cv_name)
-    analysis = analyze_cv_with_gemini(
-        cv_text=cv_text,
+    extracted = extract_cv(uploaded_cv, cv_name)
+    analysis = analyze_cv(
+        cv_text=extracted.text,
         job_desc=job_description,
         file_name=cv_name,
         file_size_bytes=getattr(uploaded_cv, "size", 0),
+        with_ai=False,
     )
-    return analysis, cv_text
+    analysis["hidden_text"] = extracted.hidden
+    return analysis, extracted.text
 
 
 def _short_error_message(exc: Exception, max_len: int = 220) -> str:
@@ -166,7 +170,10 @@ def run_multi_resume_comparison(
         try:
             progress_callback(file_name, idx, total, status)
         except Exception:
-            pass
+            # A broken progress display must not stop the comparison itself.
+            logging.getLogger(__name__).warning(
+                "Comparison progress callback failed", exc_info=True
+            )
 
     deduped_files: List[Any] = []
     seen_signatures: set[str] = set()
@@ -188,16 +195,14 @@ def run_multi_resume_comparison(
     rows: List[Dict[str, Any]] = []
     errors: List[str] = []
     warnings: List[str] = []
-    quota_block_message: Optional[str] = None
+    rate_limit_message: Optional[str] = None
     total = len(deduped_files)
     for idx, uploaded_cv in enumerate(deduped_files):
         file_name = _sanitize_cv_filename(getattr(uploaded_cv, "name", "resume"))
-        # If a previous file in this run already hit the Gemini quota, every
-        # further call would burn more of the same per-minute quota and fail
-        # the same way. Short-circuit the remaining files so they all appear in
-        # the user-visible error list with a clear, consistent reason.
-        if quota_block_message is not None:
-            errors.append(f"{file_name}: {quota_block_message}")
+        # Once the analysis rate limit refuses one file it refuses the rest of this
+        # run too; mark them skipped with the same reason instead of retrying each.
+        if rate_limit_message is not None:
+            errors.append(f"{file_name}: {rate_limit_message}")
             _emit(file_name, idx + 1, total, "skipped")
             continue
         _emit(file_name, idx + 1, total, "running")
@@ -228,8 +233,9 @@ def run_multi_resume_comparison(
                     "Sections": _coerce_score(sections_metrics.get("score", 0)),
                     "Issues": max(0, issues_total),
                     "Top Missing Skills": ", ".join(missing_skills) if missing_skills else "None",
+                    "Hidden Text": "Yes" if analysis.get("hidden_text") else "No",
                     # Stash the full analysis dict so the report page can render
-                    # per-resume drill-down details without re-running Gemini.
+                    # per-resume drill-down details without re-running the analysis.
                     # Prefixed with `_` so DataFrame/CSV consumers skip it.
                     "_analysis": analysis,
                 }
@@ -239,10 +245,11 @@ def run_multi_resume_comparison(
             short = _short_error_message(exc)
             errors.append(f"{file_name}: {short}")
             _emit(file_name, idx + 1, total, "error")
-            if _is_quota_message(str(exc)) and idx < len(deduped_files) - 1:
-                quota_block_message = short
+            if isinstance(exc, RateLimitExceeded) and idx < len(deduped_files) - 1:
+                rate_limit_message = short
                 warnings.append(
-                    "Gemini API rate limit hit during comparison. Remaining resumes were skipped to avoid burning more quota."
+                    "The analysis rate limit was reached during this comparison. "
+                    "The remaining resumes were skipped; try them again in a minute."
                 )
 
     rows = sorted(
@@ -285,4 +292,5 @@ def _autosave_analysis(cv_name: str, job_description: str, analysis: Dict[str, A
         finally:
             db.close()
     except Exception:
-        pass
+        # Saving is best effort: the user still has the report on screen.
+        logging.getLogger(__name__).exception("Could not save an analysis")

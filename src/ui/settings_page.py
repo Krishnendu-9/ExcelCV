@@ -1,13 +1,22 @@
-"""Settings page - profile, preferences, notifications, login info, account deletion."""
+"""Settings page - profile, preferences, login info, account deletion."""
 
+import html
+import logging
 from datetime import timezone
 
 import streamlit as st
+from sqlalchemy import or_
 
 from src.auth_utils import (
+    GOOGLE_ONLY_PASSWORD,
+    bump_session_version,
+    email_rate_limit_keys,
     get_session_user,
     hash_password,
     logout_user,
+    password_problem,
+    revoke_session_cookie,
+    set_session_cookie,
     verify_password,
 )
 from src.database import (
@@ -15,9 +24,13 @@ from src.database import (
     Analysis,
     Comparison,
     PasswordResetToken,
+    RateLimitCounter,
     User,
+    UserSession,
     get_db,
 )
+
+_logger = logging.getLogger(__name__)
 
 # ─── DB helpers ────────────────────────────────────────────────────────────────
 
@@ -49,7 +62,7 @@ def _change_email(user_id: str, current_password: str, new_email: str) -> tuple[
         user = db.query(User).filter(User.id == user_id).first()
         if not user:
             return False, "User not found."
-        if user.hashed_password == "GOOGLE_OAUTH":
+        if user.hashed_password == GOOGLE_ONLY_PASSWORD:
             return False, "Google-only accounts cannot change email here."
         if not verify_password(current_password, user.hashed_password):
             return False, "Current password is incorrect."
@@ -59,31 +72,44 @@ def _change_email(user_id: str, current_password: str, new_email: str) -> tuple[
         user.email = cleaned
         db.commit()
         return True, "Email updated successfully."
-    except Exception as exc:
+    except Exception:
         db.rollback()
-        return False, f"Could not update email: {exc}"
+        _logger.exception("Email change failed")
+        return False, "Could not update email. Please try again."
     finally:
         db.close()
 
 
 def _change_password(user_id: str, current_password: str, new_password: str) -> tuple[bool, str]:
+    """Change the password and sign out every other session of this account.
+
+    The current session stays signed in: its user dict moves to the new
+    session_version and, with persistent login on, it gets a fresh cookie.
+    """
     db = get_db()
     try:
         user = db.query(User).filter(User.id == user_id).first()
         if not user:
             return False, "User not found."
-        if user.hashed_password == "GOOGLE_OAUTH":
+        if user.hashed_password == GOOGLE_ONLY_PASSWORD:
             return False, "Google-only accounts cannot change password here."
         if not verify_password(current_password, user.hashed_password):
             return False, "Current password is incorrect."
-        if len(new_password) < 8:
-            return False, "New password must be at least 8 characters."
+        problem = password_problem(new_password)
+        if problem:
+            return False, problem
         user.hashed_password = hash_password(new_password)
+        new_version = bump_session_version(db, user)
         db.commit()
-        return True, "Password updated successfully."
-    except Exception as exc:
+        session_user = st.session_state.get("user")
+        if isinstance(session_user, dict) and session_user.get("id") == user_id:
+            session_user["session_version"] = new_version
+            set_session_cookie(session_user)
+        return True, "Password updated. Other devices have been signed out."
+    except Exception:
         db.rollback()
-        return False, f"Could not update password: {exc}"
+        _logger.exception("Password change failed")
+        return False, "Could not update password. Please try again."
     finally:
         db.close()
 
@@ -95,16 +121,17 @@ def _disconnect_google(user_id: str) -> tuple[bool, str]:
         user = db.query(User).filter(User.id == user_id).first()
         if not user:
             return False, "User not found."
-        if user.hashed_password == "GOOGLE_OAUTH":
+        if user.hashed_password == GOOGLE_ONLY_PASSWORD:
             return False, "Set a password first — disconnecting Google would lock you out."
         if not user.google_id:
             return False, "Google account is not connected."
         user.google_id = None
         db.commit()
         return True, "Google account disconnected."
-    except Exception as exc:
+    except Exception:
         db.rollback()
-        return False, f"Could not disconnect Google: {exc}"
+        _logger.exception("Google disconnect failed")
+        return False, "Could not disconnect Google. Please try again."
     finally:
         db.close()
 
@@ -113,18 +140,29 @@ def _delete_account(user_id: str) -> tuple[bool, str]:
     db = get_db()
     try:
         db.query(PasswordResetToken).filter(PasswordResetToken.user_id == user_id).delete()
+        db.query(UserSession).filter(UserSession.user_id == user_id).delete()
         db.query(Analysis).filter(Analysis.user_id == user_id).delete()
         db.query(CV).filter(CV.user_id == user_id).delete()
         db.query(Comparison).filter(Comparison.user_id == user_id).delete()
         user = db.query(User).filter(User.id == user_id).first()
         if not user:
             return False, "User not found."
+        # Throttling counters keyed on the address expire within the hour anyway, but
+        # they name the person, so they go with the account.
+        whole, prefixes = email_rate_limit_keys(user.email)
+        db.query(RateLimitCounter).filter(
+            or_(
+                RateLimitCounter.key.in_(whole),
+                *(RateLimitCounter.key.startswith(p, autoescape=True) for p in prefixes),
+            )
+        ).delete(synchronize_session=False)
         db.delete(user)
         db.commit()
         return True, "Account deleted."
-    except Exception as exc:
+    except Exception:
         db.rollback()
-        return False, f"Could not delete account: {exc}"
+        _logger.exception("Account deletion failed")
+        return False, "Could not delete account. Please try again."
     finally:
         db.close()
 
@@ -141,10 +179,6 @@ _ICON_GEAR = (
     "1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 "
     "0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z'/>"
 )
-_ICON_USER = "<path d='M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2'/><circle cx='12' cy='7' r='4'/>"
-_ICON_BELL = (
-    "<path d='M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9'/><path d='M13.73 21a2 2 0 0 1-3.46 0'/>"
-)
 _ICON_SLIDERS = (
     "<line x1='4' x2='4' y1='21' y2='14'/><line x1='4' x2='4' y1='10' y2='3'/>"
     "<line x1='12' x2='12' y1='21' y2='12'/><line x1='12' x2='12' y1='8' y2='3'/>"
@@ -159,16 +193,6 @@ _ICON_TRASH = (
     "<path d='M19 6l-2 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L5 6'/>"
     "<path d='M10 11v6M14 11v6'/>"
     "<path d='M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2'/>"
-)
-_ICON_CHECK = "<polyline points='20 6 9 17 4 12'/>"
-_ICON_MAIL = (
-    "<rect width='20' height='16' x='2' y='4' rx='2'/>"
-    "<path d='m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7'/>"
-)
-_ICON_KEY = (
-    "<circle cx='7.5' cy='15.5' r='5.5'/>"
-    "<path d='m21 2-9.6 9.6'/>"
-    "<path d='m15.5 7.5 3 3L22 7l-3-3'/>"
 )
 
 
@@ -239,7 +263,6 @@ def render_settings_page() -> None:
             opacity: 0.85;
         }
         [data-testid="stAppViewContainer"] .st-key-settings_sec_profile,
-        [data-testid="stAppViewContainer"] .st-key-settings_sec_notifications,
         [data-testid="stAppViewContainer"] .st-key-settings_sec_preferences,
         [data-testid="stAppViewContainer"] .st-key-settings_sec_login,
         [data-testid="stAppViewContainer"] .st-key-settings_sec_delete {
@@ -371,15 +394,6 @@ def render_settings_page() -> None:
             font-weight: 600;
             white-space: nowrap;
         }
-        /* Equal-height side-by-side cards (Notifications + Preferences) */
-        [data-testid="stAppViewContainer"] .st-key-settings_page_shell [data-testid="stHorizontalBlock"]:has(.st-key-settings_sec_notifications) {
-            align-items: stretch !important;
-            gap: 14px !important;
-        }
-        [data-testid="stAppViewContainer"] .st-key-settings_page_shell .st-key-settings_sec_notifications,
-        [data-testid="stAppViewContainer"] .st-key-settings_page_shell .st-key-settings_sec_preferences {
-            height: 100% !important;
-        }
 
         /* ─── Field labels + email row ─── */
         [data-testid="stAppViewContainer"] .settings-field-label {
@@ -402,24 +416,6 @@ def render_settings_page() -> None:
         }
         [data-testid="stAppViewContainer"] .settings-email-row b {
             color: var(--text-primary);
-        }
-
-        /* Verified pill */
-        [data-testid="stAppViewContainer"] .settings-verified {
-            display: inline-flex;
-            align-items: center;
-            gap: 0.25rem;
-            padding: 2px 8px;
-            border-radius: 999px;
-            background: rgba(34, 197, 94, 0.10);
-            border: 1px solid rgba(34, 197, 94, 0.25);
-            color: #16a34a;
-            font-size: 0.72rem;
-            font-weight: 600;
-        }
-        [data-testid="stAppViewContainer"] .settings-verified svg {
-            width: 12px;
-            height: 12px;
         }
 
         /* Google chip + disconnect button */
@@ -580,36 +576,6 @@ def render_settings_page() -> None:
         }
 
         /* ─── Notifications: stacked toggle rows ─── */
-        [data-testid="stAppViewContainer"] .settings-notif-row {
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-start;
-            gap: 1rem;
-            padding: 0.55rem 0;
-            border-top: 1px solid var(--border-light, var(--border-color));
-        }
-        [data-testid="stAppViewContainer"] .settings-notif-row:first-of-type {
-            border-top: 0;
-            padding-top: 0;
-        }
-        [data-testid="stAppViewContainer"] .settings-notif-text {
-            display: flex;
-            flex-direction: column;
-            gap: 2px;
-            min-width: 0;
-        }
-        [data-testid="stAppViewContainer"] .settings-notif-title {
-            margin: 0;
-            color: var(--text-primary);
-            font-size: 0.95rem;
-            font-weight: 600;
-        }
-        [data-testid="stAppViewContainer"] .settings-notif-desc {
-            margin: 0;
-            color: var(--text-secondary);
-            font-size: 0.82rem;
-            line-height: 1.45;
-        }
 
         /* ─── Divider ─── */
         [data-testid="stAppViewContainer"] .settings-divider {
@@ -667,7 +633,6 @@ def render_settings_page() -> None:
                 margin-top: 0 !important;
             }
             [data-testid="stAppViewContainer"] .st-key-settings_sec_profile,
-            [data-testid="stAppViewContainer"] .st-key-settings_sec_notifications,
             [data-testid="stAppViewContainer"] .st-key-settings_sec_preferences,
             [data-testid="stAppViewContainer"] .st-key-settings_sec_login,
             [data-testid="stAppViewContainer"] .st-key-settings_sec_delete {
@@ -704,7 +669,7 @@ def render_settings_page() -> None:
             <div class="landing-clean-head settings-main-head">
                 <h2 class="landing-clean-title">{_svg(_ICON_GEAR, size=26)}Account & preferences</h2>
                 <p class="landing-clean-subtitle">
-                    Profile, security, and notification preferences.
+                    Profile, security, and appearance.
                 </p>
             </div>
             """,
@@ -717,7 +682,7 @@ def render_settings_page() -> None:
 
         db_user = _load_db_user(user_id)
         is_google = bool(db_user and db_user.google_id)
-        is_password_account = bool(db_user and db_user.hashed_password != "GOOGLE_OAUTH")
+        is_password_account = bool(db_user and db_user.hashed_password != GOOGLE_ONLY_PASSWORD)
         member_since = db_user.created_at if db_user and db_user.created_at else None
         stats = _get_user_stats(user_id)
 
@@ -732,10 +697,10 @@ def render_settings_page() -> None:
             st.markdown(
                 f"""
                 <div class="settings-profile-row">
-                    <div class="settings-profile-avatar">{initials}</div>
+                    <div class="settings-profile-avatar">{html.escape(initials)}</div>
                     <div class="settings-profile-info">
-                        <p class="settings-profile-name">{user_name}</p>
-                        <p class="settings-profile-meta">{user_email} &middot; Member since {member_since_label}</p>
+                        <p class="settings-profile-name">{html.escape(user_name)}</p>
+                        <p class="settings-profile-meta">{html.escape(user_email)} &middot; Member since {member_since_label}</p>
                     </div>
                     <div class="settings-profile-stats">
                         <div class="settings-profile-stat">
@@ -756,79 +721,29 @@ def render_settings_page() -> None:
                 unsafe_allow_html=True,
             )
 
-        # ─── Notifications + Preferences side-by-side ─────────────────────────
-        notif_col, pref_col = st.columns(2, gap="small")
-        with notif_col:
-            with st.container(key="settings_sec_notifications"):
-                st.markdown(
-                    _section_header(
-                        _svg(_ICON_BELL),
-                        "Notifications",
-                        "Choose what we email you about. Toggle anything off to stop those messages.",
-                    ),
-                    unsafe_allow_html=True,
-                )
-
-                notif_options = [
-                    (
-                        "settings_notif_career",
-                        "Career tips",
-                        "Weekly resume best-practices and job-search advice.",
-                    ),
-                    (
-                        "settings_notif_product",
-                        "Product updates",
-                        "New features, templates, and improvements.",
-                    ),
-                    (
-                        "settings_notif_security",
-                        "Security alerts",
-                        "Sign-ins from new devices and important account events.",
-                    ),
-                ]
-                for key, title, desc in notif_options:
-                    row_l, row_r = st.columns([5, 1])
-                    with row_l:
-                        st.markdown(
-                            f"""
-                            <div class="settings-notif-text" style="padding-top:0.35rem;">
-                                <p class="settings-notif-title">{title}</p>
-                                <p class="settings-notif-desc">{desc}</p>
-                            </div>
-                            """,
-                            unsafe_allow_html=True,
-                        )
-                    with row_r:
-                        st.checkbox(
-                            title,
-                            key=key,
-                            value=st.session_state.get(key, key == "settings_notif_security"),
-                            label_visibility="collapsed",
-                        )
-
-        with pref_col:
-            with st.container(key="settings_sec_preferences"):
-                st.markdown(
-                    _section_header(
-                        _svg(_ICON_SLIDERS),
-                        "Preferences",
-                        "Personalize how ExcelCV looks.",
-                    ),
-                    unsafe_allow_html=True,
-                )
-                current_theme = st.session_state.get("theme", "light")
-                options = ["light", "dark"]
-                chosen = st.radio(
-                    "Theme",
-                    options=options,
-                    index=options.index(current_theme) if current_theme in options else 0,
-                    horizontal=True,
-                    key="settings_theme_radio",
-                    format_func=lambda v: "Light" if v == "light" else "Dark",
-                )
-                if chosen != current_theme:
-                    st.session_state["theme"] = chosen
-                    st.rerun()
+        # ─── Preferences ──────────────────────────────────────────────────────
+        with st.container(key="settings_sec_preferences"):
+            st.markdown(
+                _section_header(
+                    _svg(_ICON_SLIDERS),
+                    "Preferences",
+                    "Personalize how ExcelCV looks.",
+                ),
+                unsafe_allow_html=True,
+            )
+            current_theme = st.session_state.get("theme", "light")
+            options = ["light", "dark"]
+            chosen = st.radio(
+                "Theme",
+                options=options,
+                index=options.index(current_theme) if current_theme in options else 0,
+                horizontal=True,
+                key="settings_theme_radio",
+                format_func=lambda v: "Light" if v == "light" else "Dark",
+            )
+            if chosen != current_theme:
+                st.session_state["theme"] = chosen
+                st.rerun()
 
         # ─── Login card ───────────────────────────────────────────────────────
         with st.container(key="settings_sec_login"):
@@ -848,7 +763,7 @@ def render_settings_page() -> None:
                 st.markdown(
                     f'<div class="settings-google-chip">'
                     f'<span class="settings-google-dot"></span>'
-                    f"Connected &mdash; {user_email}"
+                    f"Connected &mdash; {html.escape(user_email)}"
                     f"</div>",
                     unsafe_allow_html=True,
                 )
@@ -873,11 +788,11 @@ def render_settings_page() -> None:
             st.markdown(
                 '<p class="settings-field-label">Email &amp; Password</p>', unsafe_allow_html=True
             )
-            verified_pill = (
-                f'<span class="settings-verified">{_svg(_ICON_CHECK, size=12)}Verified</span>'
-            )
+            # No "Verified" badge: email sign-up never confirms that the address is the
+            # user's (see get_or_create_google_user in src/auth_utils.py).
             st.markdown(
-                f'<p class="settings-email-row">Your account email: <b>{user_email}</b>{verified_pill}</p>',
+                f'<p class="settings-email-row">Your account email: '
+                f"<b>{html.escape(user_email)}</b></p>",
                 unsafe_allow_html=True,
             )
 
@@ -1014,6 +929,7 @@ def render_settings_page() -> None:
                     ):
                         ok, msg = _delete_account(user_id)
                         if ok:
+                            revoke_session_cookie()
                             logout_user()
                             st.rerun()
                         else:

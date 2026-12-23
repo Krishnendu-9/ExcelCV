@@ -1,10 +1,37 @@
+"""Markdown and PDF exports of one analysis."""
+
 from io import BytesIO
 from typing import Any, Dict, List
 
+_SUBSCORE_LABELS = (
+    ("skills_alignment", "Skills Alignment"),
+    ("experience_alignment", "Experience Alignment"),
+    ("ats_readiness", "ATS Readiness"),
+)
+
+
+def ai_subscore_lines(analysis: Dict[str, Any]) -> List[str]:
+    """The Gemini subscores as report lines, or "unavailable" with the reason.
+
+    Analyses saved before ai_status existed always carried three numbers, so a missing
+    ai_status with numeric values is shown as before.
+    """
+    subs = analysis.get("subscores") or {}
+    status = analysis.get("ai_status") or {}
+    lines = []
+    for key, label in _SUBSCORE_LABELS:
+        value = subs.get(key) if isinstance(subs, dict) else None
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            lines.append(f"{label} (AI assessment): {int(value)}%")
+        else:
+            lines.append(f"{label} (AI assessment): unavailable")
+    message = str(status.get("message") or "").strip() if isinstance(status, dict) else ""
+    if message and not status.get("available", False):
+        lines.append(f"AI assessment unavailable: {message}")
+    return lines
+
 
 def build_report_md(name: str, analysis: Dict[str, Any]) -> str:
-    subs = analysis.get("subscores", {}) or {}
-
     def _section(title: str, items: List[str]) -> str:
         if not items:
             return f"### {title}\n- None noted\n"
@@ -13,9 +40,7 @@ def build_report_md(name: str, analysis: Dict[str, Any]) -> str:
     md = [
         f"# CV Analysis Report - {name}",
         f"- Match Score: {analysis.get('match_score', 0)}%",
-        f"- Skills Alignment: {subs.get('skills_alignment', 0)}%",
-        f"- Experience Alignment: {subs.get('experience_alignment', 0)}%",
-        f"- ATS Readiness: {subs.get('ats_readiness', 0)}%",
+        *[f"- {line}" for line in ai_subscore_lines(analysis)],
         "",
         _section("Strengths", analysis.get("strengths", [])),
         _section("Missing Skills", analysis.get("missing_skills", [])),
@@ -55,13 +80,10 @@ def build_report_pdf_bytes(name: str, analysis: Dict[str, Any]) -> bytes:
     line_h = 15
     max_chars = 105
 
-    subs = analysis.get("subscores", {}) or {}
     content_lines = [
         f"CV Analysis Report - {name}",
         f"Match Score: {analysis.get('match_score', 0)}%",
-        f"Skills Alignment: {subs.get('skills_alignment', 0)}%",
-        f"Experience Alignment: {subs.get('experience_alignment', 0)}%",
-        f"ATS Readiness: {subs.get('ats_readiness', 0)}%",
+        *ai_subscore_lines(analysis),
         "",
     ]
     content_lines.extend(_normalize_lines("Strengths", analysis.get("strengths", [])))

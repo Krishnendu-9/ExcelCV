@@ -1,11 +1,16 @@
 """SMTP email utilities for password reset and contact form."""
 
 import html as _html
+import logging
 import os
 import smtplib
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formataddr
+
+from src.config import support_email
+
+_logger = logging.getLogger(__name__)
 
 
 def _smtp_config() -> dict:
@@ -89,11 +94,12 @@ def send_password_reset_email(to_email: str, reset_token: str, app_url: str) -> 
             server.sendmail(cfg["from_email"], [to_email], msg.as_string())
         return True
     except Exception:
+        _logger.warning("Could not send an email", exc_info=True)
         return False
 
 
 def send_contact_email(name: str, reply_to: str, inquiry: str, subject: str, message: str) -> bool:
-    """Send a contact form submission to the site owner. Returns True on success."""
+    """Send a contact or feedback message to the support inbox. Returns True on success."""
     cfg = _smtp_config()
     if not (cfg["user"] and cfg["password"]):
         return False
@@ -120,8 +126,9 @@ def send_contact_email(name: str, reply_to: str, inquiry: str, subject: str, mes
     msg = MIMEMultipart("alternative")
     msg["Subject"] = full_subject
     msg["From"] = from_display
-    msg["To"] = cfg["from_email"]
-    msg["Reply-To"] = formataddr((sender_label, reply_to)) if reply_to else reply_to
+    msg["To"] = support_email()
+    if reply_to:
+        msg["Reply-To"] = formataddr((sender_label, reply_to))
 
     text_body = (
         "New contact form submission\n\n"
@@ -161,9 +168,10 @@ def send_contact_email(name: str, reply_to: str, inquiry: str, subject: str, mes
             if cfg["encryption"] in ("tls", "starttls"):
                 server.starttls()
             server.login(cfg["user"], cfg["password"])
-            server.sendmail(cfg["from_email"], [cfg["from_email"]], msg.as_string())
+            server.sendmail(cfg["from_email"], [msg["To"]], msg.as_string())
         return True
     except Exception:
+        _logger.warning("Could not send an email", exc_info=True)
         return False
 
 
@@ -195,7 +203,7 @@ def send_acknowledgement_email(to_email: str, name: str, inquiry: str, message: 
     msg["Subject"] = subject_line
     msg["From"] = from_display
     msg["To"] = to_email
-    msg["Reply-To"] = cfg["from_email"]
+    msg["Reply-To"] = support_email()
 
     text_body = (
         f"Hi {greeting_name},\n\n"
@@ -243,4 +251,5 @@ def send_acknowledgement_email(to_email: str, name: str, inquiry: str, message: 
             server.sendmail(cfg["from_email"], [to_email], msg.as_string())
         return True
     except Exception:
+        _logger.warning("Could not send an email", exc_info=True)
         return False

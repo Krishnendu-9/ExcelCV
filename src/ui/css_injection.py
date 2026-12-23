@@ -300,27 +300,12 @@ def inject_compact_header_css() -> None:
         body.theme-dark .site-logo-wordmark {
             filter: brightness(1.48) saturate(1.18) contrast(1.08) drop-shadow(0 0 2px rgba(56,189,248,0.25)) !important;
         }
-        .site-nav-shell {
-            display: flex !important;
-            align-items: center !important;
-            justify-content: flex-end !important;
-            gap: 12px !important;
-            width: 100% !important;
-            min-width: 0 !important;
-        }
         .site-nav-left {
             display: flex !important;
             align-items: center !important;
             min-width: 0 !important;
             flex-shrink: 0 !important;
             margin-right: auto !important;
-        }
-        .site-nav-right {
-            display: flex !important;
-            align-items: center !important;
-            justify-content: flex-end !important;
-            min-width: 0 !important;
-            flex: 1 1 auto !important;
         }
         .site-nav {
             display: flex !important;
@@ -477,8 +462,8 @@ def inject_compact_header_css() -> None:
             margin-bottom: 0 !important;
             min-height: 38px !important;
             height: 38px !important;
-            min-width: 128px !important;
-            width: 128px !important;
+            min-width: 44px !important;
+            width: 44px !important;
             padding: 0 !important;
             display: inline-flex !important;
             align-items: center !important;
@@ -598,14 +583,6 @@ def inject_compact_header_css() -> None:
             box-shadow: none !important;
             outline: none !important;
         }
-        .compare-section-shell {
-            position: relative !important;
-            margin-top: 32px !important;
-            padding: 0 !important;
-            border: none !important;
-            background: transparent !important;
-            box-shadow: none !important;
-        }
         [data-testid="stAppViewContainer"] .st-key-compare_section_shell {
             margin-top: 0 !important;
             padding: 28px 26px !important;
@@ -613,23 +590,6 @@ def inject_compact_header_css() -> None:
             border: 1px solid var(--border-color) !important;
             background: linear-gradient(160deg, var(--bg-card), var(--bg-secondary)) !important;
             box-shadow: 0 12px 24px var(--shadow) !important;
-        }
-        .compare-section-title {
-            margin: 0 0 8px 0 !important;
-            font-size: 3rem !important;
-            font-weight: 700 !important;
-            color: var(--text-primary) !important;
-            text-align: center !important;
-            line-height: 1.05 !important;
-        }
-        .compare-section-subtitle {
-            margin: 0 auto 20px auto !important;
-            color: var(--text-secondary) !important;
-            font-size: 1.05rem !important;
-            line-height: 1.45 !important;
-            text-align: center !important;
-            max-width: none !important;
-            white-space: nowrap !important;
         }
         .compare-mode-badge {
             display: inline-flex !important;
@@ -710,6 +670,18 @@ def inject_compact_header_css() -> None:
             overflow: hidden !important;
             text-overflow: ellipsis !important;
             white-space: nowrap !important;
+        }
+        .compare-table .compare-hidden-flag {
+            display: inline-block;
+            margin-left: 8px;
+            padding: 1px 8px;
+            border-radius: 999px;
+            font-size: 0.72rem;
+            font-weight: 700;
+            vertical-align: middle;
+            color: #b91c1c;
+            background: rgba(248, 113, 113, 0.16);
+            border: 1px solid rgba(220, 38, 38, 0.35);
         }
         .compare-table .compare-td--num {
             text-align: right !important;
@@ -895,6 +867,16 @@ def inject_compact_header_css() -> None:
         .st-key-compare_primary_section .st-key-compare_sort_row .compare-sort-label {
             margin-top: -34px !important;
         }
+        /* Below 640px Streamlit stacks the columns, so there is no title beside the
+           label to line up with, and the lift would put it on top of the chips. The
+           bottom margin makes up for the -16px Streamlit puts under markdown, which
+           would otherwise pull the select box up over the label. */
+        @media (max-width: 640px) {
+            .st-key-compare_primary_section .st-key-compare_sort_row .compare-sort-label {
+                margin-top: 4px !important;
+                margin-bottom: 22px !important;
+            }
+        }
         /* Sort row inside the primary section: drop its own outer margin
            so it doesn't compound with the chip-row padding. */
         .st-key-compare_primary_section .st-key-compare_sort_row {
@@ -1004,48 +986,6 @@ def inject_compact_header_css() -> None:
         .compare-progress-item--done .compare-progress-status {
             color: #15803d !important;
         }
-        .compare-report-head {
-            margin: 14px 0 18px 0 !important;
-            padding: 24px 26px 22px 26px !important;
-            border-radius: 18px !important;
-            border: 1px solid var(--border-color) !important;
-            background: linear-gradient(140deg, var(--bg-card), var(--bg-secondary)) !important;
-            box-shadow: 0 14px 28px var(--shadow) !important;
-        }
-        .compare-report-back {
-            display: inline-flex !important;
-            align-items: center !important;
-            gap: 6px !important;
-            margin-bottom: 12px !important;
-            padding: 5px 12px !important;
-            border-radius: 999px !important;
-            border: 1px solid var(--border-color) !important;
-            background: var(--bg-card) !important;
-            color: var(--text-secondary) !important;
-            font-size: 0.85rem !important;
-            font-weight: 600 !important;
-            text-decoration: none !important;
-            transition: transform 0.15s ease, color 0.15s ease !important;
-        }
-        .compare-report-back:hover,
-        .compare-report-back:focus-visible {
-            transform: translateX(-2px) !important;
-            color: var(--text-primary) !important;
-        }
-        .compare-report-title {
-            margin: 8px 0 6px 0 !important;
-            font-size: 2.2rem !important;
-            font-weight: 800 !important;
-            color: var(--text-primary) !important;
-            line-height: 1.1 !important;
-        }
-        .compare-report-subtitle {
-            margin: 0 !important;
-            font-size: 1rem !important;
-            color: var(--text-secondary) !important;
-            line-height: 1.5 !important;
-            max-width: 760px !important;
-        }
         .compare-report-empty {
             margin: 24px 0 32px 0 !important;
             padding: 36px 28px !important;
@@ -1134,12 +1074,6 @@ def inject_compact_header_css() -> None:
             font-size: 1rem !important;
             line-height: 1.5 !important;
             color: var(--text-secondary) !important;
-        }
-        .compare-report-hero__chips {
-            display: flex !important;
-            flex-wrap: wrap !important;
-            gap: 8px !important;
-            margin: 4px 0 0 0 !important;
         }
         .compare-top-card {
             position: relative !important;
@@ -1680,73 +1614,6 @@ def inject_compact_header_css() -> None:
             border: none !important;
             box-shadow: none !important;
         }
-        .compare-upload-icon {
-            width: 74px !important;
-            height: 74px !important;
-            margin: 0 auto 12px auto !important;
-            border-radius: 999px !important;
-            display: flex !important;
-            align-items: center !important;
-            justify-content: center !important;
-            font-size: 2rem !important;
-            color: #ffffff !important;
-            background: linear-gradient(135deg, #0f6ac9, #13c0b0) !important;
-        }
-        .compare-upload-title {
-            text-align: center !important;
-            margin: 0 0 6px 0 !important;
-            font-size: 1.8rem !important;
-            line-height: 1.08 !important;
-            color: __COMPARE_LABEL_COLOR__ !important;
-            font-weight: 800 !important;
-        }
-        .compare-upload-copy {
-            text-align: center !important;
-            margin: 0 0 16px 0 !important;
-            color: __COMPARE_PLACEHOLDER__ !important;
-            font-size: 1.0rem !important;
-        }
-        .compare-next-shell {
-            max-width: none !important;
-            margin: 14px 0 0 0 !important;
-            padding: 18px 18px 14px 18px !important;
-            border-radius: 14px !important;
-            border: 1px solid var(--border-color) !important;
-            background: var(--bg-card) !important;
-            box-shadow: 0 8px 18px var(--shadow) !important;
-        }
-        .compare-next-title {
-            margin: 0 0 12px 0 !important;
-            font-size: 2rem !important;
-            color: var(--text-primary) !important;
-            font-weight: 800 !important;
-            text-align: center !important;
-        }
-        .compare-next-list {
-            margin: 0 !important;
-            padding-left: 0 !important;
-            list-style: none !important;
-        }
-        .compare-next-list li {
-            position: relative !important;
-            padding-left: 30px !important;
-            margin-bottom: 10px !important;
-            color: var(--text-secondary) !important;
-            font-size: 1.01rem !important;
-            line-height: 1.45 !important;
-        }
-        .compare-next-list li::before {
-            content: "" !important;
-            position: absolute !important;
-            left: 0 !important;
-            top: 0.58em !important;
-            width: 12px !important;
-            height: 12px !important;
-            border-radius: 999px !important;
-            border: 3px solid #0ea5b7 !important;
-            transform: translateY(-50%) !important;
-            box-sizing: border-box !important;
-        }
         [data-testid="stAppViewContainer"] .landing-extended {
             margin-top: 50px !important;
             margin-bottom: 50px !important;
@@ -1895,12 +1762,6 @@ def inject_compact_header_css() -> None:
         [data-testid="stAppViewContainer"] .landing-clean-card span {
             color: var(--text-secondary) !important;
             font-size: 0.92rem !important;
-        }
-        [data-testid="stAppViewContainer"] .landing-clean-footnote {
-            text-align: center !important;
-            color: var(--text-secondary) !important;
-            font-size: 0.94rem !important;
-            padding: 2px 0 10px 0 !important;
         }
         body.theme-dark [data-testid="stAppViewContainer"] .landing-clean-tag {
             color: #7dd3fc !important;
@@ -2538,31 +2399,6 @@ def inject_compact_header_css() -> None:
             }
         }
         /* Stable preview card contrast for both theme modes */
-        [data-testid="stAppViewContainer"] .upload-preview {
-            background: __PREVIEW_SHELL_BG__ !important;
-            border-color: __PREVIEW_SHELL_BORDER__ !important;
-        }
-        [data-testid="stAppViewContainer"] .upload-preview .preview-card {
-            background: __PREVIEW_CARD_BG__ !important;
-            border-color: __PREVIEW_CARD_BORDER__ !important;
-        }
-        [data-testid="stAppViewContainer"] .upload-preview .preview-card,
-        [data-testid="stAppViewContainer"] .upload-preview .preview-card .text-primary,
-        [data-testid="stAppViewContainer"] .upload-preview .preview-card .text-secondary,
-        [data-testid="stAppViewContainer"] .upload-preview .preview-card .list-row span {
-            color: __PREVIEW_TEXT__ !important;
-            opacity: 1 !important;
-        }
-        [data-testid="stAppViewContainer"] .upload-preview .preview-card .text-muted {
-            color: __PREVIEW_MUTED__ !important;
-            opacity: 1 !important;
-        }
-        [data-testid="stAppViewContainer"] .upload-preview .preview-card .pill {
-            background: __PREVIEW_CHIP_BG__ !important;
-        }
-        [data-testid="stAppViewContainer"] .upload-preview .preview-card .progress-track {
-            background: __PREVIEW_TRACK_BG__ !important;
-        }
         .site-header-rule {
             display: none !important;
         }
@@ -2601,14 +2437,6 @@ def inject_compact_header_css() -> None:
             max-height: none !important;
             overflow: visible !important;
         }
-        [data-testid="stAppViewContainer"] .st-key-cvb-page-native .st-key-cvb-style-native .cvb-style-label,
-        [data-testid="stAppViewContainer"] .st-key-cvb-page-native .st-key-cvb-style-native .cvb-label {
-            margin-top: 14px !important;
-            margin-bottom: 10px !important;
-        }
-        [data-testid="stAppViewContainer"] .st-key-cvb-page-native .st-key-cvb-style-native .cvb-style-label-accent {
-            margin-bottom: 12px !important;
-        }
         [data-testid="stAppViewContainer"] .st-key-cvb-page-native .st-key-cvb-style-native .stSlider {
             margin-bottom: 18px !important;
         }
@@ -2635,20 +2463,8 @@ def inject_compact_header_css() -> None:
                 max-width: 132px !important;
                 font-size: 0.86rem !important;
             }
-            .site-nav-shell {
-                gap: 6px !important;
-            }
             .site-nav-item {
                 font-size: 13.5px !important;
-            }
-            .compare-section-subtitle {
-                white-space: normal !important;
-            }
-            .compare-section-title {
-                font-size: 2.3rem !important;
-            }
-            .compare-next-title {
-                font-size: 1.45rem !important;
             }
             [data-testid="stAppViewContainer"] .landing-clean-grid {
                 grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
@@ -2671,10 +2487,6 @@ def inject_compact_header_css() -> None:
             #excelcv-fixed-header-spacer {
                 min-height: 48px;
             }
-            .compare-section-shell {
-                margin-top: 16px !important;
-                padding: 0 !important;
-            }
             [data-testid="stAppViewContainer"] .st-key-compare_section_shell {
                 margin-top: 0 !important;
                 padding: 18px 14px !important;
@@ -2684,21 +2496,9 @@ def inject_compact_header_css() -> None:
                 margin-bottom: 30px !important;
                 gap: 30px !important;
             }
-            .compare-section-title {
-                font-size: 1.9rem !important;
-            }
-            .compare-upload-title {
-                font-size: 1.4rem !important;
-            }
-            .compare-next-title {
-                font-size: 1.28rem !important;
-            }
             .st-key-compare_form_box,
             .st-key-upload_guest_box {
                 padding: 14px 12px 12px 12px !important;
-            }
-            .compare-next-shell {
-                padding: 16px 14px 12px 14px !important;
             }
             [data-testid="stAppViewContainer"] .landing-clean-section {
                 padding: 18px 14px !important;
@@ -2783,16 +2583,8 @@ def inject_header_layout_override() -> None:
 [data-testid="stAppViewContainer"] .site-brand img{
   height:48px !important; max-height:48px !important; width:auto !important;
 }
-[data-testid="stAppViewContainer"] .site-nav-shell{
-  display:flex !important; align-items:center !important; justify-content:flex-end !important;
-  width:100% !important; min-width:0 !important; gap:10px !important;
-}
 [data-testid="stAppViewContainer"] .site-nav-left{
   margin-right:auto !important; flex-shrink:0 !important; min-width:0 !important;
-}
-[data-testid="stAppViewContainer"] .site-nav-right{
-  display:flex !important; justify-content:flex-end !important; align-items:center !important;
-  flex:1 1 auto !important; min-width:0 !important; overflow:visible !important;
 }
 [data-testid="stAppViewContainer"] .site-nav{
   display:flex !important; justify-content:flex-start !important; align-items:center !important;
@@ -2822,13 +2614,64 @@ def inject_header_layout_override() -> None:
   padding:6px 12px !important; border-radius:10px !important; font-weight:600 !important;
   background:#3b82f6 !important; color:#fff !important; border-color:#3b82f6 !important;
 }
-@media (max-width: 1100px){
-  [data-testid="stAppViewContainer"] .site-nav{gap:12px !important;}
-  [data-testid="stAppViewContainer"] .site-nav-item{font-size:13.5px !important;}
-  [data-testid="stAppViewContainer"] .site-user-trigger{max-width:130px !important;}
+/* Columns sized to their content, with the nav taking what is left. Fixed column ratios
+   gave the nav less room than its links need below about 1400px, so the last links ran
+   under the user menu. */
+[data-testid="stHorizontalBlock"].header-bar:has(.site-brand) > [data-testid="stColumn"],
+[data-testid="stHorizontalBlock"].header-bar:has(.site-brand) > [data-testid="column"]{
+  flex:0 0 auto !important; width:auto !important; min-width:0 !important;
 }
+[data-testid="stHorizontalBlock"].header-bar:has(.site-brand) > [data-testid="stColumn"]:has(.site-nav-left),
+[data-testid="stHorizontalBlock"].header-bar:has(.site-brand) > [data-testid="column"]:has(.site-nav-left){
+  flex:1 1 auto !important;
+}
+@media (max-width: 1366px){
+  [data-testid="stAppViewContainer"] .site-nav{gap:10px !important;}
+  [data-testid="stAppViewContainer"] .site-nav-item{padding:6px 6px 9px 6px !important;}
+}
+@media (max-width: 1180px){
+  [data-testid="stAppViewContainer"] .site-nav{gap:4px !important;}
+  [data-testid="stAppViewContainer"] .site-nav-item{font-size:14px !important;}
+}
+@media (max-width: 1100px){
+  [data-testid="stAppViewContainer"] .site-nav{gap:2px !important;}
+  [data-testid="stAppViewContainer"] .site-nav-item{font-size:13.5px !important; padding:6px 5px 9px 5px !important;}
+  [data-testid="stAppViewContainer"] .site-user-trigger{max-width:130px !important;}
+  [data-testid="stAppViewContainer"] .site-brand img{height:40px !important; max-height:40px !important;}
+}
+@media (max-width: 1023px){
+  [data-testid="stAppViewContainer"] .site-nav-item{font-size:12.5px !important; padding:6px 3px 9px 3px !important;}
+  [data-testid="stAppViewContainer"] .site-user-trigger{max-width:110px !important; padding:0 8px !important;}
+  [data-testid="stAppViewContainer"] .site-brand img{height:34px !important; max-height:34px !important;}
+}
+[data-testid="stAppViewContainer"] .site-nav-menu{display:none !important;}
 @media (max-width: 820px){
   [data-testid="stAppViewContainer"] .site-nav{display:none !important;}
+  [data-testid="stAppViewContainer"] .site-nav-menu{display:block !important; position:relative !important;}
+  [data-testid="stAppViewContainer"] .site-nav-menu-btn{
+    list-style:none !important; display:inline-flex !important; align-items:center !important;
+    gap:6px !important; height:38px !important; padding:0 10px !important; cursor:pointer !important;
+    border:1px solid rgba(148,163,184,0.38) !important; border-radius:10px !important;
+    color:var(--text-secondary) !important; font-size:0.92rem !important; font-weight:600 !important;
+    white-space:nowrap !important; user-select:none !important;
+  }
+  [data-testid="stAppViewContainer"] .site-nav-menu-btn::-webkit-details-marker{display:none !important;}
+  [data-testid="stAppViewContainer"] .site-nav-menu-panel{
+    position:absolute !important; top:calc(100% + 8px) !important; left:0 !important;
+    z-index:1500 !important; min-width:220px !important; display:flex !important;
+    flex-direction:column !important; padding:6px !important; border-radius:12px !important;
+    background:var(--bg-card) !important; border:1px solid var(--border-color) !important;
+    box-shadow:0 12px 30px rgba(15,23,42,0.16) !important;
+  }
+  [data-testid="stAppViewContainer"] .site-nav-menu-panel .site-nav-item{
+    display:flex !important; font-size:15px !important; padding:10px 12px !important;
+    border-radius:8px !important; box-shadow:none !important; white-space:nowrap !important;
+  }
+  [data-testid="stAppViewContainer"] .site-nav-menu-panel .site-nav-item:hover,
+  [data-testid="stAppViewContainer"] .site-nav-menu-panel .site-nav-item-active{
+    background:rgba(37,99,235,0.08) !important;
+  }
+  [data-testid="stAppViewContainer"] .site-brand img{height:30px !important; max-height:30px !important;}
 }
 `;
             var existing = doc.getElementById(styleId);
@@ -2848,7 +2691,7 @@ def inject_header_layout_override() -> None:
 
 
 def inject_dropdown_outside_click() -> None:
-    """Close the user dropdown panel when the user clicks anywhere outside it."""
+    """Close the user menu and the narrow-screen site menu on a click outside them."""
     components.html(
         """
         <script>
@@ -2860,10 +2703,16 @@ def inject_dropdown_outside_click() -> None:
                 doc.removeEventListener("click", doc[HANDLER_KEY], true);
             }
             function handleOutsideClick(e) {
-                var dropdown = doc.querySelector(".site-user-dropdown");
-                if (!dropdown || !dropdown.hasAttribute("open")) return;
-                if (!dropdown.contains(e.target)) {
-                    dropdown.removeAttribute("open");
+                // The user menu and the narrow-screen site menu close on a click outside
+                // them; the site menu also closes once one of its links is chosen.
+                var menus = doc.querySelectorAll(".site-user-dropdown, .site-nav-menu");
+                for (var i = 0; i < menus.length; i++) {
+                    var menu = menus[i];
+                    if (!menu.hasAttribute("open")) continue;
+                    var inside = menu.contains(e.target);
+                    var pickedLink = inside && menu.classList.contains("site-nav-menu")
+                        && e.target.closest && e.target.closest("a[data-nav-action]");
+                    if (!inside || pickedLink) menu.removeAttribute("open");
                 }
             }
             doc[HANDLER_KEY] = handleOutsideClick;
@@ -3077,9 +2926,16 @@ def inject_footer_full_width() -> None:
                 }
 
                 // Apply full-width to the stElementContainer holding the footer
+                // 100vw includes the page's scrollbar, which made the footer 8px wider than
+                // the visible page; take the scrollbar's width off.
+                var main = doc.querySelector('[data-testid="stMain"]');
+                var scrollbar = main ? Math.max(0, w.innerWidth - main.clientWidth) : 0;
+                doc.documentElement.style.setProperty('--excelcv-scrollbar-w', scrollbar + 'px');
                 var container = footer.closest('[data-testid="stElementContainer"]');
                 if (container) {
-                    container.style.setProperty('width', '100vw', 'important');
+                    container.style.setProperty(
+                        'width', 'calc(100vw - var(--excelcv-scrollbar-w, 0px))', 'important'
+                    );
                     container.style.setProperty('position', 'relative', 'important');
                     container.style.setProperty('left', '50%', 'important');
                     container.style.setProperty('transform', 'translateX(-50%)', 'important');
@@ -3092,6 +2948,13 @@ def inject_footer_full_width() -> None:
             w.requestAnimationFrame(applyFullWidth);
             setTimeout(applyFullWidth, 150);
 
+            // Replaced on every run: a listener from an iframe Streamlit has since
+            // replaced stops running (tests/test_page_listeners.py).
+            if (w.__excelcvFooterResize) {
+                w.removeEventListener('resize', w.__excelcvFooterResize);
+            }
+            w.__excelcvFooterResize = applyFullWidth;
+            w.addEventListener('resize', applyFullWidth);
             if (!w.__excelcvFooterObserver) {
                 w.__excelcvFooterObserver = new MutationObserver(applyFullWidth);
                 w.__excelcvFooterObserver.observe(doc.body, { childList: true, subtree: true });

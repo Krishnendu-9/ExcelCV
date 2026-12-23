@@ -77,7 +77,7 @@ _EXPECTED_ORDER = {
     "Final Score (high → low)": ["alice_cv.pdf", "bob_cv.pdf", "carol_cv.pdf"],
     "Final Score (low → high)": ["carol_cv.pdf", "bob_cv.pdf", "alice_cv.pdf"],
     "Issues (low → high)": ["bob_cv.pdf", "alice_cv.pdf", "carol_cv.pdf"],
-    "ATS Parse (high → low)": ["alice_cv.pdf", "carol_cv.pdf", "bob_cv.pdf"],
+    "Text Extraction (high → low)": ["alice_cv.pdf", "carol_cv.pdf", "bob_cv.pdf"],
 }
 
 
@@ -133,6 +133,10 @@ class CsvFollowsTheSortTests(unittest.TestCase):
                 records = list(csv.DictReader(io.StringIO(exported)))
                 self.assertEqual([r["Resume"] for r in records], expected)
                 self.assertEqual([r["Rank"] for r in records], ["1", "2", "3"])
+                # The stored row key stays "ATS Parse" for saved comparisons; the export
+                # header uses the metric's current name.
+                self.assertIn("Text Extraction", records[0])
+                self.assertNotIn("ATS Parse", records[0])
 
 
 class PdfFollowsTheSortButKeepsTheTopMatchTests(unittest.TestCase):
@@ -160,6 +164,29 @@ class PdfFollowsTheSortButKeepsTheTopMatchTests(unittest.TestCase):
         for label in _EXPECTED_ORDER:
             with self.subTest(sort=label):
                 self.assertEqual(_tinted_resumes(_pdf_for(label)), ["alice_cv.pdf"])
+
+
+class IssueColourBandTests(unittest.TestCase):
+    """The Issues column's colours on the page and in the PDF come from one set of bands."""
+
+    def test_band_edges(self) -> None:
+        from src.services.scoring_constants import issue_tier
+
+        cases = {0: "good", 15: "good", 16: "medium", 30: "medium", 31: "high", 80: "high"}
+        for issues, tier in cases.items():
+            with self.subTest(issues=issues):
+                self.assertEqual(issue_tier(issues), tier)
+
+    def test_page_and_pdf_agree(self) -> None:
+        from src.services.comparison_pdf import _ISSUE_COLORS, _issue_color
+        from src.ui.compare_report import _issue_tier_class
+
+        page_colours = {"issue-good": "#15803d", "issue-medium": "#b45309", "issue-high": "#dc2626"}
+        for issues in (0, 15, 16, 30, 31, 80):
+            with self.subTest(issues=issues):
+                css_class = _issue_tier_class(issues)
+                self.assertEqual(_issue_color(issues).hexval(), "0x" + page_colours[css_class][1:])
+        self.assertEqual(set(_ISSUE_COLORS), {"good", "medium", "high"})
 
 
 if __name__ == "__main__":

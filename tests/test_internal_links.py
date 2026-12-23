@@ -30,6 +30,7 @@ from streamlit.testing.v1 import AppTest
 
 from src.ui.app_utils import APP_PAGES, NAV_ACTION_TO_PAGE
 from tests.repo_files import REPO_ROOT
+from tests.temp_db import ensure_user
 
 _USER = {"id": "internal-links-guard", "email": "guard@example.com", "full_name": "Link Guard"}
 _MODAL_ACTIONS = {"give-feedback", "support"}
@@ -77,6 +78,7 @@ def _bodies(node):
 def _render(page: str, user: dict | None, state: dict) -> AppTest:
     at = AppTest.from_file(str(REPO_ROOT / "app.py"), default_timeout=60)
     if user:
+        ensure_user(user)
         at.session_state["user"] = user
     for key, value in state.items():
         at.session_state[key] = value

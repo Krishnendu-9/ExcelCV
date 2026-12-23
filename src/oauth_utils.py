@@ -4,9 +4,9 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
-import threading
 import time
 import urllib.parse
 from typing import Optional
@@ -14,17 +14,14 @@ from typing import Optional
 import requests
 
 from src import config as _app_config  # Also ensures .env is loaded.
+from src import rate_limit
+
+_logger = logging.getLogger(__name__)
 
 _AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 _TOKEN_URL = "https://oauth2.googleapis.com/token"
 _USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo"
 _STATE_TTL_SECONDS = 10 * 60
-
-# Nonce digests of states that were already accepted, mapped to the state's expiry.
-# In-process only: it stops replay within one server process. The state's own expiry
-# and Google's single-use authorization codes bound replay beyond that.
-_CONSUMED_LOCK = threading.Lock()
-_CONSUMED_STATE_NONCES: dict[str, int] = {}
 
 
 def _google_client_id() -> str:
@@ -73,16 +70,13 @@ def _nonce_digest(nonce: str) -> str:
 
 
 def _consume_nonce_digest(digest: str, exp: int) -> bool:
-    """Mark a state's nonce as used. Return False if it was already used."""
-    now = int(time.time())
-    with _CONSUMED_LOCK:
-        for key, key_exp in list(_CONSUMED_STATE_NONCES.items()):
-            if key_exp < now:
-                _CONSUMED_STATE_NONCES.pop(key, None)
-        if digest in _CONSUMED_STATE_NONCES:
-            return False
-        _CONSUMED_STATE_NONCES[digest] = exp
-        return True
+    """Mark a state's nonce as used. Return False if it was already used.
+
+    The claim is a database row (src/rate_limit.py), so a state accepted by one app
+    process behind the load balancer is refused by every other one too.
+    """
+    ttl = max(1, exp - int(time.time())) + 60
+    return rate_limit.claim_once(f"oauth-state:{digest}", ttl)
 
 
 def create_oauth_state_token(next_page: str | None = None, *, nonce: str) -> str:
@@ -151,13 +145,10 @@ def parse_oauth_state_token(state: str, nonce: str | None) -> Optional[dict]:
         elif "next" in data:
             data.pop("next", None)
         return data
-    except Exception:
+    except Exception as exc:
+        # A forged or mangled state is ordinary hostile input: note its type only.
+        _logger.debug("Rejected an OAuth state (%s)", type(exc).__name__)
         return None
-
-
-def validate_oauth_state_token(state: str, nonce: str | None) -> bool:
-    """Return True when the state is valid for this browser. Consumes the state like parse."""
-    return parse_oauth_state_token(state, nonce) is not None
 
 
 def build_google_auth_url(state: str = "") -> str:
@@ -194,6 +185,7 @@ def exchange_code_for_userinfo(code: str) -> Optional[dict]:
             timeout=10,
         )
         if token_resp.status_code != 200:
+            _logger.warning("Google token exchange returned HTTP %s", token_resp.status_code)
             return None
         access_token = token_resp.json().get("access_token")
         if not access_token:
@@ -204,10 +196,13 @@ def exchange_code_for_userinfo(code: str) -> Optional[dict]:
             timeout=10,
         )
         if info_resp.status_code != 200:
+            _logger.warning("Google userinfo returned HTTP %s", info_resp.status_code)
             return None
         info = info_resp.json()
         if not isinstance(info, dict) or info.get("email_verified") is not True:
             return None
         return info
-    except Exception:
+    except Exception as exc:
+        # The type only: request errors can carry the authorization code or tokens.
+        _logger.warning("Google sign-in failed (%s)", type(exc).__name__)
         return None

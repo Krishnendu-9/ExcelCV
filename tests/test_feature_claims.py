@@ -1,13 +1,15 @@
 """Text must not describe dormant code as if it ran.
 
-suggest_cv_bullets() is dormant (docs/KNOWN_ISSUES.md §5). If it is wired back into the
-resume builder, the first test passes on its own and the copy can come back.
+AI bullet suggestions were removed (docs/KNOWN_ISSUES.md §5). If suggest_cv_bullets() comes
+back and is wired into the resume builder, the first test skips itself and the copy can
+return.
 
-blend_scores() has no caller: every score is computed in code and the model's scores are
-discarded. If it is called again, the blending test skips itself and the claim can return.
+blend_scores() was deleted: every score is computed in code, and the model's AI subscores
+are reported beside them, never mixed in. If something blends them again, the blending
+test skips itself and the claim can return.
 
-Six report enrichments are built into every analysis but nothing reads them
-(docs/KNOWN_ISSUES.md §6). Each one's check skips itself once something reads its key.
+The report enrichments the page stopped showing (docs/KNOWN_ISSUES.md §6) must not be
+advertised. Each one's check skips itself once something reads its key.
 
 The Markdown export is the inverse case: it is real, and the copy says so. That guard
 fails if the report page stops offering it while any copy still promises it.
@@ -35,8 +37,7 @@ from unittest.mock import MagicMock, patch
 from tests.repo_files import REPO_ROOT, repo_text_files
 
 # Every file git would commit with one of these suffixes is scanned, wherever it lives:
-# README and docs, the in-app copy in src/ and app.py, and scripts/ (whose strings are
-# printed into the project reports).
+# README and docs, and the in-app copy in src/ and app.py.
 _TEXT_SUFFIXES = frozenset(
     {".py", ".md", ".txt", ".toml", ".yml", ".yaml", ".cfg", ".ini", ".tpl", ".html", ".css"}
 )
@@ -44,54 +45,25 @@ _TEXT_SUFFIXES = frozenset(
 # Excluded on purpose: the guards and their tests quote the claims they look for.
 _EXCLUDED_PREFIXES = ("tests/",)
 
-# Excluded on purpose: these sections record the dormant features, so they name them.
-_DORMANT_SECTIONS = {"docs/KNOWN_ISSUES.md": ("## 5. Dormant", "## 6. Dormant")}
+# Excluded on purpose: these sections record the removed and dormant features, so they
+# name them.
+_DORMANT_SECTIONS = {"docs/KNOWN_ISSUES.md": ("## 5. Removed", "## 6. Dormant")}
 
 # Excluded on purpose: the definitions of the dormant functions and of the builders whose
 # output nothing renders. A function's own docstring describing what it builds is not a
 # claim that the user sees it.
 _DORMANT_DEFINITIONS = {
-    "src/gemini_client.py": ("suggest_cv_bullets",),
     "src/services/scoring.py": (
-        "blend_scores",
         "build_jd_skill_matrix",
         "generate_section_rewrite_recommendations",
-    ),
-    "src/services/career_tools.py": (
-        "build_recruiter_snapshot",
-        "build_priority_action_plan",
-        "build_learning_roadmap",
-        "build_portfolio_checklist",
     ),
 }
 
 # Excluded on purpose, by exact line: text that matches a claim pattern but says nothing
 # about this codebase. Each entry gives the reason.
 _NOT_CLAIMS = {
-    "src/gemini_client.py": {
+    "src/services/analysis.py": {
         "# Build JD-to-skill evidence matrix.": "call-site comment naming what the next line builds",
-    },
-    "docs/METRICS_DOCUMENTATION.md": {
-        "| `strengths`, `missing_skills`, `suggestions`, `missing_keywords` | Not shown. The "
-        "report's Insights lists are built in code by `_derive_deterministic_insight_fallbacks` "
-        "from the metrics, the tailoring details, the JD skill matrix and the rewrite "
-        "recommendations. |": "says the matrix feeds the Insights lists, which is true",
-    },
-    "scripts/generate_minor_report.py": {
-        '"Proposed hybrid AI systems combining generative AI with rule-based scoring; "': (
-            "related-work table: describes a cited paper, not ExcelCV"
-        ),
-        '"[4] T. Miller and I. Bhattacharya, “Hybrid Generative-AI Systems with Rule-Based "': (
-            "bibliography entry"
-        ),
-    },
-    "scripts/generate_changes_report.py": {
-        '"2.2.6 Hybrid Scoring (simple (AI+Rule)/2)",': (
-            "Old PDF column: quotes a section title of the superseded report"
-        ),
-        "'\"Markdown / JSON export\"',": (
-            "Old PDF column: quotes the superseded report's export line"
-        ),
     },
 }
 
@@ -144,7 +116,7 @@ def _hits(is_claim: Callable[[str], bool]) -> list[str]:
 class ScanScopeTests(unittest.TestCase):
     """The scan must keep covering the places these claims have actually shipped from."""
 
-    def test_covers_docs_ui_copy_and_report_scripts(self) -> None:
+    def test_covers_docs_and_ui_copy(self) -> None:
         scanned = {rel for rel, _, _ in _user_facing_lines()}
         for rel in (
             "README.md",
@@ -154,9 +126,7 @@ class ScanScopeTests(unittest.TestCase):
             "docs/KNOWN_ISSUES.md",
             "app.py",
             "src/ui/static_pages.py",
-            "src/gemini_client.py",
-            "scripts/generate_minor_report.py",
-            "scripts/generate_changes_report.py",
+            "src/services/analysis.py",
         ):
             with self.subTest(file=rel):
                 self.assertIn(rel, scanned)
@@ -284,7 +254,7 @@ def _quoted_use(key: str) -> re.Pattern[str]:
 def _key_readers(key: str) -> list[str]:
     """Lines in src/ and app.py that use *key* as a string, other than storing it.
 
-    analyze_cv_with_gemini() stores each one as `"key": value`. Any other quoted use
+    A dict literal storing it as `"key": value` does not count. Any other quoted use
     (a .get(), a subscript, a list of key names to loop over) counts as a reader.
     """
     quoted = _quoted_use(key)

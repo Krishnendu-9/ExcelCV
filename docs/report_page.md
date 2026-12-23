@@ -74,10 +74,10 @@ Other keys may exist in `analysis` (for export and other tooling), but are not d
 
 Built from:
 
-- ATS Parse Rate
+- Text Extraction (formerly "ATS Parse Rate")
 - Quantifying Impact
 - Repetition
-- Spelling and Grammar
+- Formatting & Punctuation (formerly "Spelling and Grammar"; it checks spacing and capitals, not spelling)
 - Bullets Consistency (when present)
 
 ### Sections
@@ -174,10 +174,10 @@ It supports:
   human scores; no model output is involved
 - Benchmark JSON download
 
-## 11) Re-export notes
+## 11) Imports
 
-- `src/ui/__init__.py` re-exports `render_report_page`, `_build_sidebar_html`, `_build_sidebar_js`.
-- `src/ui/ui_components.py` also re-exports these for backward compatibility.
+- Import the page from its module: `from src.ui.report import render_report_page`.
+  `src/ui/__init__.py` re-exports nothing, so importing one UI module does not load the others.
 
 ## 12) Known caveats
 
@@ -188,6 +188,7 @@ It supports:
 ## 13) Where to edit
 
 - Layout/behavior: `src/ui/report.py`
-- Scoring inputs and metric generation: `src/services/scoring.py`, `src/gemini_client.py`
+- Scoring inputs and metric generation: `src/services/scoring.py`, `src/services/analysis.py`
+- AI subscores in the downloads: `src/services/analysis.py` (prompt), `src/llm.py` (call), `src/services/reporting.py` (output)
 - Snapshot routing/restore: `app.py`, `src/ui/app_utils.py`
 - CSS styling: `src/assets/ui/base_theme.css.tpl`

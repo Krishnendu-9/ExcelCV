@@ -504,9 +504,6 @@ def inject_list_page_css() -> None:
             font-size: 0.82rem;
             flex-wrap: wrap;
         }
-        .lp-group-summary-sep {
-            color: var(--border-color);
-        }
         .lp-sparkline {
             vertical-align: middle;
             opacity: 0.92;

@@ -6,7 +6,7 @@ import tomllib
 import unittest
 from unittest.mock import patch
 
-from src import config, gemini_client
+from src import config, input_limits
 from tests.repo_files import REPO_ROOT
 
 
@@ -21,13 +21,13 @@ class UploadCapTests(unittest.TestCase):
     def test_gemini_file_cap_defaults_to_upload_cap(self) -> None:
         with patch.dict("os.environ", {}, clear=False):
             os.environ.pop("GEMINI_MAX_FILE_SIZE_BYTES", None)
-            self.assertEqual(gemini_client._file_size_cap(), config.MAX_FILE_BYTES)
+            self.assertEqual(input_limits._file_size_cap(), config.MAX_FILE_BYTES)
 
     def test_gemini_file_cap_can_lower_but_not_raise(self) -> None:
         with patch.dict("os.environ", {"GEMINI_MAX_FILE_SIZE_BYTES": "1048576"}, clear=False):
-            self.assertEqual(gemini_client._file_size_cap(), 1048576)
+            self.assertEqual(input_limits._file_size_cap(), 1048576)
         with patch.dict("os.environ", {"GEMINI_MAX_FILE_SIZE_BYTES": "5242880"}, clear=False):
-            self.assertEqual(gemini_client._file_size_cap(), config.MAX_FILE_BYTES)
+            self.assertEqual(input_limits._file_size_cap(), config.MAX_FILE_BYTES)
 
     def test_env_example_documents_the_effective_cap(self) -> None:
         text = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
@@ -37,27 +37,27 @@ class UploadCapTests(unittest.TestCase):
 
 
 class CvCapDefaultTests(unittest.TestCase):
-    """GEMINI_MAX_CV_CHARS default: four edge-to-edge A4 pages at 10 pt (see gemini_client)."""
+    """GEMINI_MAX_CV_CHARS default: four edge-to-edge A4 pages at 10 pt (see src/input_limits.py)."""
 
     def test_default_is_the_derived_four_dense_pages(self) -> None:
-        self.assertEqual(gemini_client._DENSE_PAGE_CHARS, 104 * 64)
-        self.assertEqual(gemini_client.DEFAULT_MAX_CV_INPUT_CHARS, 26624)
+        self.assertEqual(input_limits._DENSE_PAGE_CHARS, 104 * 64)
+        self.assertEqual(input_limits.DEFAULT_MAX_CV_INPUT_CHARS, 26624)
 
     def test_default_applies_when_env_unset(self) -> None:
         with patch.dict("os.environ", {}, clear=False):
             os.environ.pop("GEMINI_MAX_CV_CHARS", None)
             self.assertEqual(
-                gemini_client._env_int(
-                    "GEMINI_MAX_CV_CHARS", gemini_client.DEFAULT_MAX_CV_INPUT_CHARS, 2000
+                config.env_int(
+                    "GEMINI_MAX_CV_CHARS", input_limits.DEFAULT_MAX_CV_INPUT_CHARS, 2000
                 ),
                 26624,
             )
 
     def test_cv_over_the_default_is_rejected_by_analysis(self) -> None:
-        with patch.object(gemini_client, "_MAX_CV_INPUT_CHARS", 26624):
-            gemini_client._validate_analysis_inputs("c" * 26624, "jd", 0)
+        with patch.object(input_limits, "_MAX_CV_INPUT_CHARS", 26624):
+            input_limits.validate_analysis_inputs("c" * 26624, "jd", 0)
             with self.assertRaisesRegex(ValueError, "CV content is too large"):
-                gemini_client._validate_analysis_inputs("c" * 26625, "jd", 0)
+                input_limits.validate_analysis_inputs("c" * 26625, "jd", 0)
 
     def test_env_example_and_metrics_doc_state_the_default(self) -> None:
         # docs/SETUP.md's table is checked in tests/test_setup_doc.py.

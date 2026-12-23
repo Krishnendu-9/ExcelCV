@@ -67,3 +67,7 @@ data/*.db
 data/*.db-wal
 data/*.db-shm
 data/*.db-journal
+dev_docs/
+
+# Screenshots from scripts/ui_check.py
+ui-check/

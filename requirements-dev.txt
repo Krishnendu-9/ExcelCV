@@ -3,3 +3,5 @@ pip-audit==2.10.1
 pre-commit==4.0.1
 ruff==0.8.6
 types-requests==2.33.0.20261006
+pytest==9.0.3
+pytest-cov==7.0.0

@@ -3,7 +3,7 @@
 What this protects: the Explainable Scoring page, docs/METRICS_DOCUMENTATION.md,
 docs/excelcv.md and the project report say the app always scores with the JD-aligned
 weights, and that calculate_final_score_breakdown's no-JD weights are reachable only by
-calling the scoring functions directly. That holds because analyze_cv_with_gemini(), the
+calling the scoring functions directly. That holds because analyze_cv(), the
 only path to those weights, has two callers, both in src/ui/analysis_runner.py, and every
 runner rejects a blank job description before reaching them.
 
@@ -17,12 +17,13 @@ import unittest
 from dataclasses import dataclass
 from unittest.mock import MagicMock, patch
 
+from src.hidden_text import ExtractedText
 from src.ui import analysis_runner
 from tests.repo_files import REPO_ROOT
 
 _BLANK_JOB_DESCRIPTIONS = ("", "   \n\t  ")
 
-# Every function that calls analyze_cv_with_gemini(), as "path:function".
+# Every function that calls analyze_cv(), as "path:function".
 _KNOWN_CALLERS = {
     "src/ui/analysis_runner.py:run_single_analysis",
     "src/ui/analysis_runner.py:_analyze_cv_payload",
@@ -48,7 +49,7 @@ class _Upload:
         return self.data
 
 
-def _callers_of_analyze_cv_with_gemini() -> set[str]:
+def _callers_of_analyze_cv() -> set[str]:
     """ "path:function" for every function in app.py and src/ that calls it."""
     callers = set()
     for path in [REPO_ROOT / "app.py", *sorted((REPO_ROOT / "src").rglob("*.py"))]:
@@ -60,15 +61,15 @@ def _callers_of_analyze_cv_with_gemini() -> set[str]:
             for node in ast.walk(func):
                 target = node.func if isinstance(node, ast.Call) else None
                 name = getattr(target, "id", None) or getattr(target, "attr", None)
-                if name == "analyze_cv_with_gemini":
+                if name == "analyze_cv":
                     callers.add(f"{rel}:{func.name}")
     return callers
 
 
 class JobDescriptionRequiredTests(unittest.TestCase):
-    def test_analyze_cv_with_gemini_has_only_the_known_callers(self) -> None:
+    def test_analyze_cv_has_only_the_known_callers(self) -> None:
         self.assertEqual(
-            _callers_of_analyze_cv_with_gemini(),
+            _callers_of_analyze_cv(),
             _KNOWN_CALLERS,
             "a new path into the analysis: make sure it requires a job description, then "
             "add it to _KNOWN_CALLERS and to the entry-point test below",
@@ -95,8 +96,10 @@ class JobDescriptionRequiredTests(unittest.TestCase):
                     analyze = MagicMock(return_value={"match_score": 50})
                     with (
                         patch.object(analysis_runner, "st", MagicMock()),
-                        patch.object(analysis_runner, "extract_cv_text", return_value=cv_text),
-                        patch.object(analysis_runner, "analyze_cv_with_gemini", analyze),
+                        patch.object(
+                            analysis_runner, "extract_cv", return_value=ExtractedText(cv_text)
+                        ),
+                        patch.object(analysis_runner, "analyze_cv", analyze),
                     ):
                         try:
                             call()

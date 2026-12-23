@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from src import auth_utils, config, gemini_client, oauth_utils
+from src import auth_utils, config, input_limits, oauth_utils
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _PUBLISHED_PLACEHOLDER = "change-this-to-a-random-secret"
@@ -71,17 +71,6 @@ class SessionSecretGuardTests(unittest.TestCase):
             auth_utils.assert_session_secret_configured()
             self.assertEqual(oauth_utils._state_secret(), real)
 
-    def test_no_session_token_works_while_secret_is_placeholder(self) -> None:
-        user = {"id": "u1", "email": "victim@example.com", "full_name": "V"}
-        with patch.dict(os.environ, {"SESSION_SECRET": _PUBLISHED_PLACEHOLDER}, clear=False):
-            with self.assertRaises(RuntimeError):
-                auth_utils.create_session_token(user)
-        real = secrets.token_hex(32)
-        with patch.dict(os.environ, {"SESSION_SECRET": real}, clear=False):
-            token = auth_utils.create_session_token(user)
-        with patch.dict(os.environ, {"SESSION_SECRET": _PUBLISHED_PLACEHOLDER}, clear=False):
-            self.assertIsNone(auth_utils.validate_session_token(token))
-
     def test_oauth_state_not_signed_or_accepted_with_placeholder(self) -> None:
         with patch.dict(os.environ, {"SESSION_SECRET": _PUBLISHED_PLACEHOLDER}, clear=False):
             with self.assertRaises(RuntimeError):
@@ -140,88 +129,21 @@ class EnvExampleIsNotConfigTests(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), "None None")
 
 
-class AuthThrottleTests(unittest.TestCase):
-    def setUp(self) -> None:
-        auth_utils._LOGIN_FAILURES.clear()
-        auth_utils._LOGIN_LOCK_UNTIL.clear()
-        auth_utils._RESET_REQUESTS.clear()
-
-    def test_login_throttle_locks_after_limit(self) -> None:
-        with (
-            patch.object(auth_utils, "_login_throttle_keys", return_value=["k"]),
-            patch.object(auth_utils, "_LOGIN_MAX_ATTEMPTS", 2),
-            patch.object(auth_utils, "_LOGIN_LOCK_SECONDS", 30),
-            patch("src.auth_utils.time.time", side_effect=[100.0, 101.0, 102.0]),
-        ):
-            auth_utils.record_login_failure("user@example.com")
-            auth_utils.record_login_failure("user@example.com")
-            allowed, retry_after = auth_utils.check_login_throttle("user@example.com")
-
-        self.assertFalse(allowed)
-        self.assertGreater(retry_after, 0)
-
-    def test_clear_login_failures_resets_lock(self) -> None:
-        with (
-            patch.object(auth_utils, "_login_throttle_keys", return_value=["k"]),
-            patch.object(auth_utils, "_LOGIN_MAX_ATTEMPTS", 1),
-            patch.object(auth_utils, "_LOGIN_LOCK_SECONDS", 30),
-            patch("src.auth_utils.time.time", side_effect=[100.0, 101.0]),
-        ):
-            auth_utils.record_login_failure("user@example.com")
-            allowed_before, _ = auth_utils.check_login_throttle("user@example.com")
-        self.assertFalse(allowed_before)
-
-        with patch.object(auth_utils, "_login_throttle_keys", return_value=["k"]):
-            auth_utils.clear_login_failures("user@example.com")
-
-        with patch("src.auth_utils.time.time", return_value=101.0):
-            allowed_after, retry_after = auth_utils.check_login_throttle("user@example.com")
-        self.assertTrue(allowed_after)
-        self.assertEqual(retry_after, 0)
-
-    def test_password_reset_throttle_blocks_after_limit(self) -> None:
-        with (
-            patch.object(auth_utils, "_reset_throttle_keys", return_value=["r"]),
-            patch.object(auth_utils, "_RESET_MAX_ATTEMPTS", 2),
-            patch.object(auth_utils, "_RESET_WINDOW_SECONDS", 60),
-            patch("src.auth_utils.time.time", side_effect=[100.0, 101.0, 102.0]),
-        ):
-            auth_utils.record_password_reset_attempt("user@example.com")
-            auth_utils.record_password_reset_attempt("user@example.com")
-            allowed, retry_after = auth_utils.check_password_reset_throttle("user@example.com")
-
-        self.assertFalse(allowed)
-        self.assertGreater(retry_after, 0)
-
-
-class GeminiGuardrailTests(unittest.TestCase):
-    def setUp(self) -> None:
-        gemini_client._REQUEST_BUCKETS.clear()
-
-    def test_gemini_rate_limit_blocks_after_cap(self) -> None:
-        with (
-            patch.object(gemini_client, "_request_actor_key", return_value="actor"),
-            patch.object(gemini_client, "_GEMINI_MAX_REQUESTS_PER_WINDOW", 2),
-            patch.object(gemini_client, "_GEMINI_WINDOW_SECONDS", 60),
-            patch("src.gemini_client.time.time", side_effect=[100.0, 101.0, 102.0]),
-        ):
-            gemini_client._enforce_gemini_rate_limit()
-            gemini_client._enforce_gemini_rate_limit()
-            with self.assertRaises(RuntimeError):
-                gemini_client._enforce_gemini_rate_limit()
+class InputCapTests(unittest.TestCase):
+    """Throttling and rate limits are covered in test_auth_utils and test_ai_call_paths."""
 
     def test_analysis_input_size_validation(self) -> None:
-        with patch.object(gemini_client, "_MAX_CV_INPUT_CHARS", 10):
+        with patch.object(input_limits, "_MAX_CV_INPUT_CHARS", 10):
             with self.assertRaises(ValueError):
-                gemini_client._validate_analysis_inputs("x" * 11, "jd", 0)
+                input_limits.validate_analysis_inputs("x" * 11, "jd", 0)
 
-        with patch.object(gemini_client, "_MAX_JD_INPUT_CHARS", 5):
+        with patch.object(input_limits, "_MAX_JD_INPUT_CHARS", 5):
             with self.assertRaises(ValueError):
-                gemini_client._validate_analysis_inputs("cv", "j" * 6, 0)
+                input_limits.validate_analysis_inputs("cv", "j" * 6, 0)
 
-        with patch.object(gemini_client, "_MAX_FILE_SIZE_BYTES", 100):
+        with patch.object(input_limits, "_MAX_FILE_SIZE_BYTES", 100):
             with self.assertRaises(ValueError):
-                gemini_client._validate_analysis_inputs("cv", "jd", 101)
+                input_limits.validate_analysis_inputs("cv", "jd", 101)
 
 
 if __name__ == "__main__":

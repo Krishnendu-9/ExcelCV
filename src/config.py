@@ -1,7 +1,7 @@
 """Application configuration and environment helpers."""
 
 import os
-from typing import List, Optional
+from typing import Optional
 
 from dotenv import load_dotenv
 
@@ -12,6 +12,17 @@ load_dotenv(".env", override=False)
 
 MAX_FILE_MB = 2
 MAX_FILE_BYTES = MAX_FILE_MB * 1024 * 1024
+
+
+def env_int(name: str, default: int, minimum: int, maximum: Optional[int] = None) -> int:
+    """Integer setting *name*, or *default* when unset or not a number, kept in range."""
+    try:
+        value = int(str(os.environ.get(name, str(default))).strip() or str(default))
+    except ValueError:
+        value = default
+    value = max(minimum, value)
+    return min(value, maximum) if maximum is not None else value
+
 
 SESSION_SECRET_MIN_LENGTH = 32
 SESSION_SECRET_GENERATOR = 'python -c "import secrets; print(secrets.token_hex(32))"'
@@ -52,34 +63,15 @@ def require_strong_secret(value: Optional[str], name: str = "SESSION_SECRET") ->
     return secret
 
 
+DEFAULT_SUPPORT_EMAIL = "excelcv.support@gmail.com"
+
+
+def support_email() -> str:
+    """The support inbox (SUPPORT_EMAIL): shown to users for support and privacy requests,
+    and where contact and feedback messages are delivered."""
+    return (os.environ.get("SUPPORT_EMAIL") or "").strip() or DEFAULT_SUPPORT_EMAIL
+
+
 def get_api_key() -> Optional[str]:
     """Return Gemini API key from environment, if available."""
     return os.getenv("GOOGLE_API_KEY")
-
-
-def preferred_models() -> List[Optional[str]]:
-    """Return list of preferred model names, with user's choice first."""
-    models = []
-    user_model = os.getenv("GEMINI_MODEL")
-    if user_model:
-        models.append(user_model.strip())
-
-    # Add fallback models (ordered: fast & cheap first, then more capable)
-    models.extend(
-        [
-            "models/gemini-2.0-flash",
-            "models/gemini-2.0-flash-lite",
-            "models/gemini-2.5-flash",
-            "models/gemini-2.5-pro",
-        ]
-    )
-
-    # Preserve order while removing duplicates and empty values.
-    seen = set()
-    unique_models: List[Optional[str]] = []
-    for model in models:
-        if not model or model in seen:
-            continue
-        seen.add(model)
-        unique_models.append(model)
-    return unique_models

@@ -10,11 +10,13 @@ import streamlit.components.v1 as components
 
 from src.services.evaluation import build_evaluation_record, summarize_evaluation
 from src.services.reporting import build_report_md, build_report_pdf_bytes
+from src.services.scoring_constants import ATS_PARSE_RATE_THRESHOLDS
 from src.ui.app_utils import _clear_analysis_state, _save_report_snapshot
 from src.ui.common import (
     _markdown_inline_to_html,
     get_score_color_class,
     issue_count,
+    report_issue_counts,
 )
 
 
@@ -93,10 +95,10 @@ def _build_sidebar_html(
 
                 # Content category metrics always show a percentage score, not an issue count.
                 is_content_metric = item_label in (
-                    "ATS Parse Rate",
+                    "Text Extraction",
                     "Quantifying Impact",
                     "Repetition",
-                    "Spelling & Grammar",
+                    "Formatting & Punctuation",
                     "Bullets Consistency",
                 )
 
@@ -153,27 +155,34 @@ def _escape_html(value: Any) -> str:
 
 
 def _build_ats_parse_rate_html(ats_val: int) -> str:
-    ats_badge_cls = "badge-ok" if ats_val >= 80 else "badge-warn"
+    ok_min, warn_min = ATS_PARSE_RATE_THRESHOLDS
+    ats_badge_cls = "badge-ok" if ats_val >= ok_min else "badge-warn"
     ats_badge_txt = (
-        "Excellent" if ats_val >= 80 else ("Good" if ats_val >= 60 else "Needs Improvement")
+        "Excellent"
+        if ats_val >= ok_min
+        else ("Good" if ats_val >= warn_min else "Needs Improvement")
     )
+    # The score is an estimate from how much text came out of the file and whether a
+    # standard heading was found, not a share of the resume that was read.
     ats_msg = (
-        f"Great! We parsed {ats_val}% of your resume successfully."
-        if ats_val >= 80
-        else f"We could parse {ats_val}% of your resume. Consider improving formatting for better ATS compatibility."
+        "Plenty of readable text came out of your file, with standard section headings. "
+        "An ATS should be able to read it."
+        if ats_val >= ok_min
+        else "Not much readable text came out of your file, or no standard section heading was "
+        "found. If it is a scanned image or a heavily designed layout, an ATS may miss parts of it."
     )
-    ats_card_cls = "good-card" if ats_val >= 80 else ""
+    ats_card_cls = "good-card" if ats_val >= ok_min else ""
     return f"""
             <div class="detail-card section-anchor" id="ats-parse-rate">
                 <div class="detail-head">
-                    <h3>ATS Parse Rate</h3>
+                    <h3>Text Extraction</h3>
                     <span class="badge {ats_badge_cls}">{ats_badge_txt}</span>
                 </div>
                 <div class="section-body">
-                    <p class="section-body-item text-description">A high parse rate ensures the ATS can read your resume, experience, and skills.</p>
+                    <p class="section-body-item text-description">An estimate of how well an ATS can read your file, from how much text came out of it and whether standard headings such as Experience and Skills were found.</p>
                     <div class="progress-track dark"><div class="progress-fill dark" style="width:{ats_val}%"></div></div>
                     <div style="display:flex;justify-content:space-between;font-size:0.9rem;" class="text-muted">
-                        <span>Score</span><span>{ats_val}%</span>
+                        <span>Score</span><span>{ats_val}/100</span>
                     </div>
                     <div class="issue-card {ats_card_cls}" style="margin-top:14px;">
                         <div class="issue-heading">{ats_msg}</div>
@@ -204,7 +213,7 @@ def _build_score_breakdown_html(score_breakdown: Dict[str, Any]) -> str:
             <div class="section-body collapsed">
                 <p class="section-body-item text-description">
                     Your score is a weighted sum of deterministic components. Mode: {mode_text}.
-                    Content average is {content_avg}% from ATS Parse, Quantifying Impact, Repetition, and Spelling.
+                    Content average is {content_avg}% from Text Extraction, Quantifying Impact, Repetition, and Formatting &amp; Punctuation.
                 </p>
                 <div class="issue-card good-card" style="margin-top:10px;">
                     <div class="issue-heading">Weighted score breakdown</div>
@@ -359,7 +368,7 @@ def _build_spelling_grammar_html(spelling_grammar: Dict[str, Any]) -> str:
     spell_html = f"""
         <div class="detail-card section-anchor" id="spelling-grammar">
             <div class="detail-head">
-                <h3>Spelling &amp; Grammar</h3>
+                <h3>Formatting &amp; Punctuation</h3>
                 <span class="badge badge-{s_badge}">{s_label}</span>
             </div>
             <div class="section-body">
@@ -806,6 +815,36 @@ def _build_file_name_check_html(file_name_check: Dict[str, Any]) -> str:
         html += """
                 <div class="issue-card good-card" style="margin-top:14px;">
                     <div class="issue-heading">Your file name looks clean and professional.</div>
+                </div>"""
+    html += "</div></div>"
+    return html
+
+
+def _build_hidden_text_html(hidden: List[str]) -> str:
+    """Card for text in the file that a reader cannot see (white, tiny or invisible)."""
+    badge = "error" if hidden else "ok"
+    label = "Found" if hidden else "No issues"
+    html = f"""
+        <div class="detail-card section-anchor" id="hidden-text">
+            <div class="detail-head">
+                <h3>Hidden Text</h3>
+                <span class="badge badge-{badge}">{label}</span>
+            </div>
+            <div class="section-body">
+                <p class="section-body-item text-description">Text a reader cannot see, such as white text on a white page, text a point or two high, or text marked invisible, is a known way to stuff keywords. ExcelCV leaves it out of every score, and recruiters who spot it usually reject the resume.</p>"""
+    if hidden:
+        html += """
+                <div class="issue-card" style="margin-top:14px;">
+                    <div class="issue-heading">This file contains text nobody can see. It was not scored:</div>"""
+        for snippet in hidden:
+            html += f'<div class="issue-item"><span class="issue-x">&#10005;</span><span>{_escape_html(snippet)}</span></div>'
+        html += """
+                    <div class="text-muted" style="font-size:0.9rem;margin-top:8px;">If you did not add this on purpose, it may be left over from a template. Remove it before you apply.</div>
+                </div>"""
+    else:
+        html += """
+                <div class="issue-card good-card" style="margin-top:14px;">
+                    <div class="issue-heading">Everything in this file is visible to a reader.</div>
                 </div>"""
     html += "</div></div>"
     return html
@@ -1311,7 +1350,6 @@ def _build_group_card(title: str, group_id: str, issues_found: int, body_html: s
 def render_report_page(analysis: Dict[str, Any], name: str = "CV") -> None:
     """Render the two-column report view inspired by the HTML mock."""
     score = analysis.get("match_score", 0)
-    subs = analysis.get("subscores", {}) or {}
     issues = issue_count(analysis)
 
     # Extract content metrics
@@ -1333,23 +1371,23 @@ def render_report_page(analysis: Dict[str, Any], name: str = "CV") -> None:
     # Older analyses won't have bullets_consistency — only fold it in when present.
     if bullets_consistency.get("score") is not None:
         content_items.append(bullets_consistency["score"])
-    content_score = (
-        int(sum(content_items) / len(content_items))
-        if content_items
-        else subs.get("ats_readiness", score)
-    )
+    content_score = int(sum(content_items) / len(content_items)) if content_items else 0
 
     # Build Content category items: (label, status, score)
     content_items_list = [
         (
-            "ATS Parse Rate",
-            "ok" if ats_parse_rate >= 80 else "warn" if ats_parse_rate >= 60 else "error",
+            "Text Extraction",
+            "ok"
+            if ats_parse_rate >= ATS_PARSE_RATE_THRESHOLDS[0]
+            else "warn"
+            if ats_parse_rate >= ATS_PARSE_RATE_THRESHOLDS[1]
+            else "error",
             ats_parse_rate,
         ),
         ("Quantifying Impact", quant_impact.get("status", "ok"), quant_impact.get("score", 0)),
         ("Repetition", repetition.get("status", "ok"), repetition.get("score", 0)),
         (
-            "Spelling & Grammar",
+            "Formatting & Punctuation",
             spelling_grammar.get("status", "ok"),
             spelling_grammar.get("score", 0),
         ),
@@ -1365,7 +1403,7 @@ def render_report_page(analysis: Dict[str, Any], name: str = "CV") -> None:
 
     # Extract other category metrics
     sections_metrics = analysis.get("sections_metrics", {}) or {}
-    sections_score = sections_metrics.get("score", subs.get("experience_alignment", score)) or 0
+    sections_score = sections_metrics.get("score", 0) or 0
     sections_details = sections_metrics.get("details", {}) or {}
     section_order = sections_metrics.get("section_order", {}) or {}
     section_order_flagged = section_order.get("status") == "warn"
@@ -1398,9 +1436,7 @@ def render_report_page(analysis: Dict[str, Any], name: str = "CV") -> None:
         )
 
     ats_essentials_metrics = analysis.get("ats_essentials_metrics", {}) or {}
-    ats_essentials_score = (
-        ats_essentials_metrics.get("score", subs.get("ats_readiness", score)) or 0
-    )
+    ats_essentials_score = ats_essentials_metrics.get("score", 0) or 0
     ats_essentials_details = ats_essentials_metrics.get("details", {}) or {}
 
     # Extract ATS sub-section details
@@ -1443,6 +1479,13 @@ def render_report_page(analysis: Dict[str, Any], name: str = "CV") -> None:
                 "warn" if file_name_flagged else "ok",
                 len(file_name_issues) if file_name_flagged else None,
             )
+        )
+
+    # Analyses saved before the hidden-text check have no "hidden_text" key: no item.
+    hidden_text = analysis.get("hidden_text")
+    if isinstance(hidden_text, list):
+        ats_items_list.append(
+            ("Hidden Text", "error" if hidden_text else "ok", 1 if hidden_text else None)
         )
 
     # Build Insights category items
@@ -1539,36 +1582,11 @@ def render_report_page(analysis: Dict[str, Any], name: str = "CV") -> None:
             "No additional suggestions at this time.",
         )
 
-        content_issue_count = 0
-        if ats_parse_rate < 80:
-            content_issue_count += 1
-        if quant_impact.get("status", "ok") != "ok":
-            content_issue_count += max(1, len(quant_impact.get("non_quantified_lines", [])))
-        if repetition.get("status", "ok") != "ok":
-            content_issue_count += max(1, len(repetition.get("repeated_words", [])))
-        if spelling_grammar.get("status", "ok") != "ok":
-            content_issue_count += max(1, len(spelling_grammar.get("issues_list", [])))
-        if bullets_consistency.get("status", "ok") != "ok":
-            content_issue_count += max(1, len(bullets_consistency.get("out_of_range", [])))
-
-        sections_issue_count = (
-            len(missing_sections) + len(contact_missing) + (1 if section_order_flagged else 0)
-        )
-
-        ats_issue_count = 0
-        if not ff_ok:
-            ats_issue_count += 1
-        ats_issue_count += len(ats_issues)
-        if not (email_found and email_prof):
-            ats_issue_count += 1
-        if not has_links:
-            ats_issue_count += 1
-        if file_name_flagged:
-            ats_issue_count += len(file_name_issues)
-
-        insights_issue_count = (
-            len(missing_skills_list) + len(missing_keywords_list) + (1 if suggestions_list else 0)
-        )
+        group_issues = report_issue_counts(analysis)
+        content_issue_count = group_issues["content"]
+        sections_issue_count = group_issues["sections"]
+        ats_issue_count = group_issues["ats_essentials"]
+        insights_issue_count = group_issues["insights"]
 
         content_group_html = _build_group_card(
             "Content",
@@ -1607,6 +1625,7 @@ def render_report_page(analysis: Dict[str, Any], name: str = "CV") -> None:
                     _build_email_address_html(email_check_info),
                     _build_header_links_html(header_links_info),
                     _build_file_name_check_html(file_name_check),
+                    _build_hidden_text_html(hidden_text) if isinstance(hidden_text, list) else "",
                 ]
             ),
         )

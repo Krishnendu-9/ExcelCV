@@ -241,19 +241,6 @@ def generate_theme_button_css() -> str:
     """Generate CSS for theme toggle button."""
     selectors = ", ".join(THEME_BUTTON_SELECTORS)
     return f"""
-            .theme-toggle {{
-                background: var(--bg-card);
-                border: 1px solid var(--border-color);
-                border-radius: 8px;
-                padding: 6px 12px;
-                cursor: pointer;
-                display: inline-flex;
-                align-items: center;
-                gap: 6px;
-                font-size: 0.85rem;
-                color: var(--text-primary);
-                transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
-            }}
             {selectors}:hover,
             {selectors}:focus,
             {selectors}:active {{
@@ -276,21 +263,6 @@ def generate_theme_button_css() -> str:
 def generate_button_hover_css() -> str:
     """Generate CSS for button hover effects (boundary-only glow)."""
     return f"""
-            [data-testid="stHorizontalBlock"]:has(.report-hero) > div:last-child button:hover,
-            [data-testid="stHorizontalBlock"]:has(.report-hero) > div:last-child .stButton > button:hover,
-            [data-testid="stHorizontalBlock"]:has(.report-hero) > div:last-child button[data-testid]:hover {{
-                box-shadow: {WARM_HOVER_GLOW} !important;
-                border-color: {WARM_HOVER_BORDER} !important;
-                background-color: var(--button-bg) !important;
-                background: var(--button-bg) !important;
-                background-image: none !important;
-            }}
-            [data-testid="stHorizontalBlock"]:has(.report-hero) > div:last-child button:hover *,
-            [data-testid="stHorizontalBlock"]:has(.report-hero) > div:last-child .stButton > button:hover *,
-            [data-testid="stHorizontalBlock"]:has(.report-hero) > div:last-child button[data-testid]:hover * {{
-                background-color: transparent !important;
-                background: transparent !important;
-            }}
 
             .report-main .stButton > button:hover,
             .report-main .stButton button:hover,

@@ -9,6 +9,12 @@ folderWatchBlacklist = [".git", ".pytest_cache", "__pycache__", "data", "templat
 [browser]
 gatherUsageStats = false
 
+[client]
+# Tracebacks go to the server log, not the browser: they name files, functions and
+# sometimes values. For local debugging: STREAMLIT_CLIENT_SHOW_ERROR_DETAILS=full.
+showErrorDetails = "none"
+toolbarMode = "minimal"
+
 [theme]
 base = "light"
 primaryColor = "#2563eb"

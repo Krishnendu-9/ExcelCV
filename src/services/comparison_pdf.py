@@ -24,6 +24,8 @@ from reportlab.platypus import (
     TableStyle,
 )
 
+from src.services.scoring_constants import issue_tier
+
 _PRIMARY = colors.HexColor("#1d4ed8")
 _TEXT = colors.HexColor("#0f172a")
 _MUTED = colors.HexColor("#64748b")
@@ -40,12 +42,12 @@ def _tier_color(score: int) -> colors.Color:
     return colors.HexColor("#dc2626")
 
 
+_ISSUE_COLORS = {"good": "#15803d", "medium": "#b45309", "high": "#dc2626"}
+
+
 def _issue_color(issues: int) -> colors.Color:
-    if issues <= 5:
-        return colors.HexColor("#15803d")
-    if issues <= 15:
-        return colors.HexColor("#b45309")
-    return colors.HexColor("#dc2626")
+    """The same bands as the comparison page (scoring_constants.issue_tier)."""
+    return colors.HexColor(_ISSUE_COLORS[issue_tier(issues)])
 
 
 def generate_comparison_pdf(
@@ -144,7 +146,7 @@ def generate_comparison_pdf(
 
     # Ranked table
     story.append(Paragraph("Ranked Comparison", styles["h2"]))
-    table_header = ["Rank", "Resume", "Final", "JD Align", "ATS Parse", "Sections", "Issues"]
+    table_header = ["Rank", "Resume", "Final", "JD Align", "Text Extr.", "Sections", "Issues"]
     table_data: list[list[Any]] = [table_header]
     for row in rows:
         rank = int(row.get("Rank", 0) or 0)
@@ -157,6 +159,8 @@ def generate_comparison_pdf(
         # Truncate very long file names so the row doesn't overflow.
         if len(name) > 36:
             name = name[:33] + "…"
+        if row.get("Hidden Text") == "Yes":
+            name += " (hidden text)"
         table_data.append(
             [
                 f"#{rank}",
@@ -218,6 +222,15 @@ def generate_comparison_pdf(
         score = int(row.get("Final Score", 0) or 0)
         header = f"<b>#{rank}  {_esc(name)}</b>  &nbsp;·&nbsp;  {score}/100"
         story.append(Paragraph(header, styles["body"]))
+        hidden_text = analysis.get("hidden_text") if isinstance(analysis, dict) else None
+        if hidden_text:
+            story.append(
+                Paragraph(
+                    "<b>Hidden text, not scored:</b> "
+                    + _esc("; ".join(str(s) for s in hidden_text[:5])),
+                    styles["body"],
+                )
+            )
         if isinstance(analysis, dict):
             summary = str(analysis.get("summary", "") or "").strip()
             if summary:

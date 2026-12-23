@@ -1,9 +1,9 @@
 import unittest
 from dataclasses import dataclass
 
+from src.ui.compare_report import _comparison_rows_to_csv
 from src.ui.upload import (
     _comparison_input_signature,
-    _comparison_rows_to_csv,
     _read_uploaded_cv_bytes,
 )
 

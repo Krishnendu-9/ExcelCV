@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import logging
 from io import BytesIO
 from pathlib import Path
 
@@ -16,6 +17,8 @@ from src.cover_letter.service import generate_cover_letter
 from src.database import CV, get_db
 from src.services.pdf_generator import generate_cv_pdf
 from src.ui.app_utils import _build_page_href
+
+_logger = logging.getLogger(__name__)
 
 _STATE_RESULT = "cover_letter_result"
 _STATE_ERROR = "cover_letter_error"
@@ -878,6 +881,7 @@ def render_cover_letter_page() -> None:
                         try:
                             pdf_bytes = generate_cv_pdf(saved.data, saved.template)
                         except Exception:
+                            _logger.exception("Could not render a saved CV as PDF")
                             pdf_bytes = b""
                         if not pdf_bytes:
                             st.session_state[_STATE_ERROR] = (

@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from typing import Any
 from unittest.mock import patch
 
+from src.hidden_text import ExtractedText
+from src.rate_limit import RateLimitExceeded
 from src.ui.analysis_runner import _analyze_cv_payload, run_multi_resume_comparison
 
 
@@ -65,7 +67,7 @@ class AnalysisRunnerTests(unittest.TestCase):
         self.assertEqual(result["rows"][0]["Rank"], 1)
         self.assertEqual(result["rows"][1]["Rank"], 2)
 
-    def test_multi_resume_comparison_quota_short_circuits_remaining(self) -> None:
+    def test_multi_resume_comparison_rate_limit_skips_remaining(self) -> None:
         files = [
             FakeUpload(name="one.pdf", data=b"1"),
             FakeUpload(name="two.pdf", data=b"2"),
@@ -78,20 +80,34 @@ class AnalysisRunnerTests(unittest.TestCase):
 
         with patch(
             "src.ui.analysis_runner._analyze_cv_payload",
-            side_effect=RuntimeError("429 quota exceeded"),
+            side_effect=RateLimitExceeded("Too many analyses in a short time."),
         ):
             result = run_multi_resume_comparison("JD text", files, progress_callback=on_progress)
 
         self.assertEqual(result["rows"], [])
         self.assertEqual(len(result["errors"]), 3)
         self.assertTrue(
-            any("rate limit hit during comparison" in w.lower() for w in result["warnings"])
+            any("rate limit was reached during this comparison" in w for w in result["warnings"])
         )
         # First file runs + errors, next files are skipped.
         self.assertEqual(progress_events[0][-1], "running")
         self.assertEqual(progress_events[1][-1], "error")
         self.assertEqual(progress_events[2][-1], "skipped")
         self.assertEqual(progress_events[3][-1], "skipped")
+
+    def test_comparisons_never_ask_gemini(self) -> None:
+        captured = {}
+
+        def fake_analyze(**kwargs):
+            captured.update(kwargs)
+            return {"match_score": 50}
+
+        with (
+            patch("src.ui.analysis_runner.extract_cv", return_value=ExtractedText("cv text")),
+            patch("src.ui.analysis_runner.analyze_cv", side_effect=fake_analyze),
+        ):
+            _analyze_cv_payload("JD text", FakeUpload(name="one.pdf", data=b"1"))
+        self.assertIs(captured["with_ai"], False)
 
 
 if __name__ == "__main__":

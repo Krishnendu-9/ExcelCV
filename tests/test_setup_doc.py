@@ -38,10 +38,10 @@ class SetupDocTests(unittest.TestCase):
 
 class SetupInputCapTests(unittest.TestCase):
     def test_setup_states_the_cv_cap_default(self) -> None:
-        from src import gemini_client
+        from src import input_limits
 
         setup = (REPO_ROOT / "docs" / "SETUP.md").read_text(encoding="utf-8")
-        default = gemini_client.DEFAULT_MAX_CV_INPUT_CHARS
+        default = input_limits.DEFAULT_MAX_CV_INPUT_CHARS
         self.assertRegex(setup, rf"\| `GEMINI_MAX_CV_CHARS` \|.*\| `{default}` \|")
         self.assertNotIn("`120000`", setup)
 
@@ -52,7 +52,7 @@ def _github_slug(heading: str) -> str:
 
 
 class KnownIssuesDocTests(unittest.TestCase):
-    """docs/KNOWN_ISSUES.md records the unfixed throttling problem; SETUP.md points to it."""
+    """docs/KNOWN_ISSUES.md records what is open and what was fixed; SETUP.md points to it."""
 
     def setUp(self) -> None:
         self.doc = (REPO_ROOT / "docs" / "KNOWN_ISSUES.md").read_text(encoding="utf-8")
@@ -71,48 +71,37 @@ class KnownIssuesDocTests(unittest.TestCase):
             with self.subTest(anchor=anchor):
                 self.assertIn(anchor, self.slugs)
 
-    def test_states_it_is_unfixed_and_why(self) -> None:
-        self.assertIn("**Status: unfixed, deliberately.**", self.doc)
-        self.assertIn("No production deployment exists yet", self.doc)
-
-    def test_covers_the_three_problems_the_fix_and_the_deployment_facts(self) -> None:
-        for text in (
-            "The client identity comes from headers the client controls.",
-            "Anyone can lock any account, and keep it locked indefinitely.",
-            "Anyone can block password resets for any address.",
-            "### Proposed fix",
-            "### Deployment facts the fix depends on",
-            "### Why there is no safe default",
-        ):
-            with self.subTest(text=text):
-                self.assertIn(text, self.doc)
-        proposal = self.doc.split("### Proposed fix", 1)[1].split("\n### ", 1)[0]
-        self.assertEqual(len(re.findall(r"(?m)^\d\. \*\*", proposal)), 4)
-
-    def test_names_only_code_and_settings_that_exist(self) -> None:
-        source = "\n".join(
-            p.read_text(encoding="utf-8") for p in sorted((REPO_ROOT / "src").rglob("*.py"))
-        )
-        for name in set(re.findall(r"`(_?\w+)\(\)`", self.doc)):
-            with self.subTest(function=name):
-                self.assertRegex(
-                    source, rf"(?m)^\s*def {re.escape(name)}\(", f"{name}() not in src"
-                )
-        for setting in set(re.findall(r"`((?:AUTH|GEMINI|SMTP)_[A-Z_]+)`", self.doc)):
-            with self.subTest(setting=setting):
-                self.assertIn(f'"{setting}"', source)
-
-    def test_records_the_abuse_findings_as_unfixed_with_their_dependencies(self) -> None:
-        for heading in (
-            "## 2. The Gemini rate limit counts user actions, not API calls",
-            "## 3. Anyone can register any number of accounts",
+    def test_records_the_abuse_findings_as_fixed_and_where(self) -> None:
+        for heading, code in (
+            (
+                "## 1. Login and password-reset throttling trusted spoofable headers",
+                "src/client_identity.py",
+            ),
+            ("## 2. The Gemini rate limit counted user actions, not API calls", "src/llm.py"),
+            ("## 3. Anyone could register any number of accounts", "`check_signup_allowed()`"),
         ):
             with self.subTest(heading=heading):
                 section = self.doc.split(heading, 1)[1].split("\n## ", 1)[0]
-                self.assertIn("**Status: unfixed, deliberately.**", section)
-                for part in ("### What it is", "### When it starts to matter"):
-                    self.assertIn(part, section)
-                self.assertIn("### What the fix depends on", section)
+                self.assertIn("**Status: fixed", section)
+                self.assertIn(code, section)
+
+    def test_the_summary_table_lists_every_section(self) -> None:
+        numbers = re.findall(r"(?m)^## (\d+)\. ", self.doc)
+        rows = re.findall(r"(?m)^\| (\d+) \| ", self.doc)
+        self.assertEqual(rows, numbers)
+
+    def test_names_only_code_and_settings_that_exist(self) -> None:
+        files = [REPO_ROOT / "app.py", *sorted((REPO_ROOT / "src").rglob("*.py"))]
+        source = "\n".join(p.read_text(encoding="utf-8") for p in files)
+        for name in set(re.findall(r"`(_?\w+)\(\)`", self.doc)):
+            with self.subTest(function=name):
+                self.assertRegex(
+                    source, rf"(?m)^\s*def {re.escape(name)}\(", f"{name}() not in the code"
+                )
+        settings = r"`((?:AUTH|GEMINI|SMTP|TRUSTED|ANALYSIS)_[A-Z_]+)`"
+        for setting in set(re.findall(settings, self.doc)):
+            with self.subTest(setting=setting):
+                self.assertIn(f'"{setting}"', source)
 
     def test_notes_that_sign_in_checks_live_in_the_ui_layer(self) -> None:
         section = self.doc.split("## 4. Sign-in checks for AI features live in the UI layer", 1)[1]
@@ -121,10 +110,11 @@ class KnownIssuesDocTests(unittest.TestCase):
         self.assertIn("HTTP API", section)
         self.assertIn("`generate_cover_letter_draft()`", section)
 
-    def test_records_bullet_suggestions_as_dormant_with_a_restore_plan(self) -> None:
-        section = self.doc.split("## 5. Dormant: AI bullet suggestions", 1)[1]
-        self.assertIn("**Status: dormant.**", section)
-        self.assertIn("### What restoring it would take", section)
+    def test_records_bullet_suggestions_as_removed_and_how_to_restore(self) -> None:
+        section = self.doc.split("## 5. Removed: AI bullet suggestions", 1)[1]
+        section = section.split("\n## ", 1)[0]
+        self.assertIn("**Status: removed.**", section)
+        self.assertIn("`generate_json()`", section)
         for commit in ("3e0f3fb", "88f3f1a"):
             self.assertIn(commit, section)
 

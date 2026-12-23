@@ -116,5 +116,5 @@ def _render_html_to_pdf_bytes_windows_subprocess(html: str) -> bytes:
             if p and os.path.exists(p):
                 try:
                     os.remove(p)
-                except Exception:
-                    pass
+                except OSError:
+                    pass  # a temp file the OS will clean up anyway

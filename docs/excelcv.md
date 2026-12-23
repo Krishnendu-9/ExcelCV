@@ -1,7 +1,7 @@
 # ExcelCV Project Guide
 
-A snapshot of the repository at commit `7010703`, checked against the code on **2026-11-07**.
-It describes the project as it stood then and is not updated automatically. Statements marked
+A snapshot of the repository after commit `257d1e2` and the hardening work that follows it,
+checked against the code on **2026-12-23**. It is not updated automatically. Statements marked
 *not re-checked* were carried over without verification.
 
 [tests/test_project_guide.py](../tests/test_project_guide.py) re-checks part of this file on
@@ -19,7 +19,8 @@ prose and nothing checks them.
 ExcelCV is a Streamlit application for:
 
 1. Resume analysis against a job description. Every score is computed in code; Google Gemini
-   supplies three subscores for the downloadable reports and sets no score on the report page.
+   adds three AI subscores (skills, experience, ATS readiness) to the downloadable reports,
+   labelled as the model's assessment, and sets no score on the report page.
 2. Multi-resume comparison (2 to 5 files) with a dedicated ranked-results page and per-user history.
 3. Cover-letter generation tailored to a resume and a target role.
 4. An account system (email/password, plus optional Google OAuth).
@@ -35,11 +36,28 @@ ExcelCV is a Streamlit application for:
 - UI rendering modules: `src/ui/`
 - Cover-letter feature package: `src/cover_letter/`
 - Core services and business logic: `src/services/`
-- Database layer: `src/database.py` (SQLite + SQLAlchemy)
+- Database layer: `src/database.py` (SQLAlchemy; SQLite locally, Postgres when deployed),
+  with Alembic migrations in `migrations/`
 - Local database file: `data/excelcv.db`
+- The only Gemini caller: `src/llm.py`
+- Deployment: `Dockerfile`, `docker-compose.yml` and `deploy/haproxy.cfg`
 
 `app.py` is a routing and session orchestration layer. Most UI and feature logic lives in
 `src/ui/`, `src/services/` and `src/cover_letter/`.
+
+```
+browser ──► HAProxy (sticky cookie, per-IP limits, security headers)
+               ├──► app1 ┐
+               ├──► app2 ├── Streamlit: UI → services → llm.py ──► Gemini
+               └──► app3 ┘                     │
+                                               ▼
+                         Postgres: users, CVs, analyses, sessions, rate-limit counters
+```
+
+No state that matters lives in one process: sessions, rate-limit counters and one-time OAuth
+state are database rows, so any replica can serve a request. The exception is Streamlit's
+own per-tab state, which is why the load balancer is sticky
+([KNOWN_ISSUES.md §11](KNOWN_ISSUES.md#11-a-replica-restart-drops-the-browser-sessions-it-held)).
 
 ---
 
@@ -71,7 +89,6 @@ in `src/ui/static_pages.py`.
 - `explainable-scoring`
 - `project-notes`
 - `how-it-works`
-- `interview-prep`
 - `contact`
 - `resume-tips`, `cover-letter-guide`, `privacy-policy`, `terms-of-service`: the same module
   passes these to `render_resume_tips_pillar()`, `render_cover_letter_guide()`,
@@ -105,25 +122,30 @@ guests a sign-in prompt in place of its form instead; see
 - Requires sign-in. Input: a job description (required) and one `.pdf` or `.docx` file.
 - File size limit: 2 MB (`MAX_FILE_MB` in `src/config.py`, and `maxUploadSize` in
   `.streamlit/config.toml`).
-- Flow: text extraction → Gemini call (only its three subscores are kept; untrusted CV and
-  job-description text is fenced by `src/prompt_fence.py`) → every score computed in code →
-  report page.
+- Flow: size and archive checks → text extraction → every score computed in code
+  (`analyze_cv()` in `src/services/analysis.py`) → one Gemini call for the three AI subscores,
+  constrained by a JSON schema and validated with pydantic (untrusted CV and job-description
+  text is fenced by `src/prompt_fence.py`) → report page. If the AI call fails, the report
+  still renders and says why the AI assessment is unavailable.
+- Limits: `charge_analysis()` caps analyses per user and per client; `charge_ai_call()` in
+  `src/llm.py` caps API calls per user, per client and per day.
 - Auto-saved per user to the `analyses` table; reviewable from **My Analyses**.
 
 Core files:
 - `src/ui/upload.py`
 - `src/ui/analysis_runner.py`
 - `src/pdf_utils.py`
-- `src/gemini_client.py`
+- `src/services/analysis.py`
+- `src/llm.py`
 - `src/services/scoring.py`
 
 ## 4.2 Multi-Resume Comparison
 - Requires sign-in. Compares 2 to 5 resumes against one job description.
-- On-page results table: Rank, Resume, Final, JD Align, ATS Parse, Sections, Issues. Top
+- On-page results table: Rank, Resume, Final, JD Align, Text Extraction, Sections, Issues. Top
   Missing Skills is left out of the table on purpose (it truncated mid-word); it appears in
   the Top Match card, the drill-downs and the CSV export.
 - Dedicated `compare-report` page (not rendered inline below the form). Page features:
-  - 8 sort options: Final Score high→low and low→high, JD Alignment / ATS Parse / Sections
+  - 8 sort options: Final Score high→low and low→high, JD Alignment / Text Extraction / Sections
     high→low, Issues low→high and high→low, Resume name A→Z. The rank column re-numbers on sort.
   - Two-column outer card: Comparison Results table (left) and Top Match card (right).
   - Per-resume drill-down expanders with summary, suggestions, missing keywords, and an
@@ -132,8 +154,8 @@ Core files:
   - A ★ winner marker that stays on the true top match across re-sorts.
 - Auto-saved per user to the `comparisons` table after a successful run; reviewable from
   **My Comparisons**.
-- Gemini quota short-circuit: if file N hits a rate limit, files N+1..end are shown as
-  `skipped (rate limit)`.
+- Comparisons use the computed scores only (no AI call per resume). If the analysis rate
+  limit is reached part-way, the remaining files are skipped with a message.
 
 Core files:
 - `src/ui/upload.py` (form and autosave hook)
@@ -155,7 +177,8 @@ See [docs/compareCV.md](compareCV.md) for the full compare-flow reference.
 Core files:
 - `src/cover_letter/page.py` — Streamlit page renderer.
 - `src/cover_letter/service.py` — orchestration (resume parse → prompt build → Gemini → result).
-- `src/cover_letter/generator.py` — prompt construction and the Gemini call.
+- `src/cover_letter/generator.py` — prompt construction and the call through `src/llm.py`,
+  with the reply validated against a pydantic model.
 - `src/cover_letter/models.py` — `CoverLetterResult` dataclass.
 - `src/cover_letter/validators.py` — input validation (required fields, file type, length caps).
 - `src/cover_letter/docx_builder.py` — DOCX export.
@@ -186,7 +209,14 @@ Core file: `src/ui/report.py`. See [docs/report_page.md](report_page.md) for the
   "Label: value" line while you type, and the formatted sections return on Streamlit's
   normal rerun.
 - Split across focused modules:
-  - `src/ui/cv_builder_page.py` — page composition and rendering.
+  - `src/ui/cv_builder_page.py` — page composition: the three panels, toolbar, saving,
+    JSON backup and the PDF download.
+  - `src/ui/cv_builder_state.py` — session state: defaults, the mirror that keeps fields
+    across pages, loading a saved CV and collecting the form into CV data.
+  - `src/ui/cv_builder_forms.py` — the editor's per-section forms and the date picker.
+  - `src/ui/cv_builder_html.py` — `generate_cv_html()`, the CV as HTML for the preview
+    and the PDF.
+  - `src/ui/cv_builder_assets.py` — the CSS and JavaScript the page injects.
   - `src/ui/cv_builder_constants.py` — template configs, zoom levels, section ordering.
   - `src/ui/cv_builder_pdf.py` — PDF export pipeline.
   - `src/ui/cv_builder_preview_data.py` — preview-data assembly.
@@ -195,15 +225,25 @@ Core file: `src/ui/report.py`. See [docs/report_page.md](report_page.md) for the
 See [docs/resume_builder.md](resume_builder.md) for the full reference.
 
 ## 4.6 Auth and Accounts
-- Email/password auth with bcrypt.
-- HMAC-signed session cookie (`excelcv_session`); restore-on-load is opt-in via
-  `ENABLE_PERSISTENT_LOGIN`.
-- Optional Google OAuth.
+- Email/password auth with bcrypt; unknown emails still pay for a bcrypt check, so response
+  time does not reveal which accounts exist.
+- Server-side sessions: the remember-me cookie (`excelcv_session`, opt-in via
+  `ENABLE_PERSISTENT_LOGIN`, which `docker-compose.yml` turns on) is a random token whose
+  hash is a `UserSession` row. Sign-out deletes it; a password change, reset or account
+  deletion raises `User.session_version`, which `revalidate_session_user()` checks on
+  every run.
+- Throttling of login, password reset and sign-up through `src/rate_limit.py`, keyed by the
+  client address from `src/client_identity.py`.
+- Optional Google OAuth, with one-time state recorded in the database; it refuses to link a
+  Google login to an existing password account.
 - Forgot/reset password token flow (requires the SMTP settings).
-- Settings page supports email and password changes and account deletion.
+- Settings page supports email and password changes and account deletion; deleting an account also
+  removes the rate-limit counters keyed on its email address.
 
 Core files:
 - `src/auth_utils.py`
+- `src/rate_limit.py`
+- `src/client_identity.py`
 - `src/oauth_utils.py`
 - `src/email_utils.py`
 - `src/ui/auth_page.py`
@@ -214,10 +254,10 @@ Core files:
 ## 5) Scoring Model
 
 Eleven metrics, each computed in `src/services/scoring.py`:
-- ATS Parse Rate — `calculate_ats_parse_rate()`
+- Text Extraction (formerly "ATS Parse Rate") — `calculate_ats_parse_rate()`
 - Quantifying Impact — `calculate_quantifying_impact()`
 - Repetition — `calculate_repetition()`
-- Spelling & Grammar — `calculate_spelling_grammar()`
+- Formatting & Punctuation (formerly "Spelling & Grammar") — `calculate_spelling_grammar()`
 - Bullets Consistency — `calculate_bullets_consistency()`
 - Sections completeness — `calculate_sections()`
 - Sections order — `calculate_sections_order()`
@@ -242,8 +282,8 @@ directly, since every page that runs an analysis requires a job description:
 - ATS Essentials: 0.25
 - Contact Completeness: 0.15
 
-Content Quality is the unweighted mean of ATS Parse Rate, Quantifying Impact, Repetition and
-Spelling & Grammar, plus Bullets Consistency when present (a 4- or 5-way average). See
+Content Quality is the unweighted mean of Text Extraction, Quantifying Impact, Repetition and
+Formatting & Punctuation, plus Bullets Consistency when present (a 4- or 5-way average). See
 [docs/METRICS_DOCUMENTATION.md](METRICS_DOCUMENTATION.md) for every metric's rules.
 
 ---
@@ -257,11 +297,13 @@ Defined in `src/database.py`:
 - `Analysis`
 - `Comparison` — a persisted multi-resume comparison run: the full `rows` list, including each
   row's stashed `_analysis` dict, plus its errors and warnings.
+- `UserSession` — one row per remember-me cookie, keyed by the SHA-256 of its token.
+- `RateLimitCounter` — fixed-window counters for every rate limit, updated atomically.
 
-Engine: SQLite at `data/excelcv.db`, created on first run (the file is gitignored).
-
-`_migrate()` applies the one additive schema change `create_all` cannot: adding the
-`google_id` column to existing `users` tables.
+Engine: `DATABASE_URL`, or SQLite at `data/excelcv.db` (gitignored) when it is unset.
+`init_db()` runs the Alembic migrations in `migrations/versions/` to the latest version at
+startup; a database created before migrations existed is stamped at the baseline first. In
+Docker the `migrate` service runs them once before the replicas start.
 
 ---
 
@@ -276,45 +318,60 @@ the main files are named.
 - `app.py` — entry point: page routing, session handling, the sign-in gate, theme.
 - `README.md` — project overview.
 - `requirements.txt` / `requirements-dev.txt` — runtime and development dependencies.
-- `pyproject.toml` — ruff and mypy configuration.
+- `pyproject.toml` — ruff, mypy, pytest and coverage configuration.
+- `alembic.ini` — Alembic configuration; the database URL comes from `DATABASE_URL`.
+- `Dockerfile` — the app image: non-root, Chromium for PDF export, a health check.
+- `docker-compose.yml` — HAProxy, three app replicas, a one-off migration job and Postgres.
+- `.dockerignore` — keeps `.env`, data, tests and docs out of the image.
 - `.env.example` — documents the settings; the app never reads it (see `docs/SETUP.md`).
 - `.pre-commit-config.yaml` — pre-commit hooks (whitespace fixers, ruff, ruff-format).
 - `.gitattributes`, `.gitignore`.
 
 ### Directories
-- `.github/` — `.github/workflows/ci.yml` (ruff, mypy, pip-audit, compile check, unit tests)
+- `.github/` — `.github/workflows/ci.yml` (ruff, mypy, pip-audit, tests with coverage, Docker build)
   and `.github/pip-audit-ignore.txt` (reviewed advisory ignores, read in CI by
   `scripts/pip_audit_ignores.py`). The `.github/workflows/` directory holds only that workflow.
 - `.streamlit/` — `.streamlit/config.toml` (upload cap, theme, server settings).
 - `assets/` — `assets/images/` holds the logo PNGs used by the header and sign-in page.
+- `deploy/` — `deploy/haproxy.cfg`, the load balancer configuration.
+- `migrations/` — Alembic: `migrations/env.py`, `migrations/script.py.mako` and one file per
+  schema version in `migrations/versions/`.
 - `data/` — the SQLite database `data/excelcv.db` (created on first run, gitignored) and
   `data/.gitkeep`.
 - `docs/` — this guide, `docs/SETUP.md`, `docs/KNOWN_ISSUES.md`,
   `docs/METRICS_DOCUMENTATION.md`, the feature references (`docs/report_page.md`,
   `docs/compareCV.md`, `docs/resume_builder.md`), the original build plan
-  `docs/PRD_CV.txt`, a requirements spreadsheet in `docs/BRD/`, and `docs/guides/`, which
-  holds one Markdown file per guide article (section 3).
-- `scripts/` (all files) — `scripts/generate_minor_report.py` and
-  `scripts/generate_changes_report.py` write the project reports as `.docx` into
-  `docs/submission/`; `scripts/pip_audit_ignores.py` parses the pip-audit ignore list for CI.
+  `docs/PRD_CV.txt`, a requirements spreadsheet in `docs/BRD/`, the README demo GIFs in
+  `docs/images/`, and `docs/guides/`, which holds one Markdown file per guide article
+  (section 3).
+- `scripts/` (all files) — `scripts/pip_audit_ignores.py` parses the pip-audit ignore list
+  for CI; `scripts/ui_check.py` screenshots the main pages at three widths in both themes
+  against a running app and fails on broken layout (docs/SETUP.md section 8).
 - `src/` (all top-level modules):
   - `src/config.py` — `.env` loading, settings, the `SESSION_SECRET` guard, `MAX_FILE_MB`.
-  - `src/auth_utils.py` — password hashing, login/logout, session cookies.
+  - `src/auth_utils.py` — password hashing, sessions, login/reset/sign-up throttling.
+  - `src/rate_limit.py` — database-backed rate limits and one-time claims.
+  - `src/client_identity.py` — the client address, trusting only configured proxies.
+  - `src/llm.py` — the only Gemini caller: retries, fallback model, cost limits, logging.
+  - `src/input_limits.py` — CV, job-description and file-size caps.
   - `src/oauth_utils.py` — Google OAuth state and token exchange.
   - `src/email_utils.py` — password-reset and contact-form email (SMTP).
   - `src/database.py` — SQLAlchemy engine and models.
-  - `src/gemini_client.py` — Gemini calls, response parsing, and assembly of the `analysis` dict.
   - `src/prompt_fence.py` — fences untrusted CV and job-description text inside prompts.
   - `src/pdf_utils.py` — PDF (pypdf) and DOCX text extraction.
+  - `src/hidden_text.py` — finds text a reader cannot see in a PDF or DOCX, so it is
+    flagged and kept out of scoring.
+  - `src/colour.py` — colour parsing and WCAG contrast, shared by the hidden-text check
+    and the builder's templates.
 - `src/services/` (all files) — business logic:
+  - `src/services/analysis.py` — `analyze_cv()`: assembles the `analysis` dict from the
+    computed metrics, the AI subscores and the Insights lists.
   - `src/services/scoring.py` and `src/services/scoring_constants.py` — every metric and the
     final score.
   - `src/services/reporting.py` — the downloadable PDF and Markdown analysis reports.
   - `src/services/comparison_pdf.py` — the comparison PDF.
   - `src/services/pdf_generator.py` — saved-CV PDF export (ReportLab).
   - `src/services/evaluation.py` — MAE / RMSE / correlation for the evaluation toolkit.
-  - `src/services/career_tools.py` — the report enrichments (most are dormant; see
-    [KNOWN_ISSUES.md §6](KNOWN_ISSUES.md#6-dormant-report-enrichments-that-are-built-but-not-shown)).
 - `src/cover_letter/` (all files) — the cover-letter feature; section 4.3 describes each module.
 - `src/ui/` — every page renderer and its styling. Main modules: `src/ui/upload.py`,
   `src/ui/report.py`, `src/ui/compare_report.py`, `src/ui/cv_builder_page.py`,
@@ -322,10 +379,11 @@ the main files are named.
   `src/ui/settings_page.py`, `src/ui/analysis_runner.py` and `src/ui/app_utils.py`. The
   My CVs / My Analyses / My Comparisons pages share `src/ui/list_pages.py`; theming is in
   `src/ui/theme.py`, `src/ui/css_injection.py` and `src/ui/css_generators.py`.
-- `src/assets/` — `src/assets/ui/base_theme.css.tpl` (the theme stylesheet template),
-  `src/assets/images/` (the cover-letter page image) and `src/assets/icons/` (SVG contact
-  icons that no Python module currently reads).
-- `tests/` — the `unittest` suite, plus `tests/repo_files.py`, a helper for tests that check
+- `src/assets/` — `src/assets/ui/base_theme.css.tpl` (the theme stylesheet template)
+  and `src/assets/images/` (the cover-letter page image).
+- `tests/` — the suite (written with `unittest`, run with pytest), plus
+  `tests/conftest.py`, which points every test at a throwaway database, `tests/temp_db.py`
+  for tests that need their own, and `tests/repo_files.py`, a helper for tests that check
   committed files. Several tests guard documentation against the code, this file included.
 
 ---
@@ -333,19 +391,21 @@ the main files are named.
 ## 8) Known Gaps and Cleanup Candidates
 
 Tracked defects and dormant features are recorded in [docs/KNOWN_ISSUES.md](KNOWN_ISSUES.md),
-and test-coverage gaps in [docs/SETUP.md §8](SETUP.md#8-whats-not-set-up-yet). Not recorded
+and test-coverage gaps in [docs/SETUP.md §8](SETUP.md#8-tests-and-checks). Not recorded
 elsewhere:
 
-1. `src/ui/cv_builder_page.py` is the largest module in the repository by far, even after the
-   split listed in section 4.5. Further extraction (preview HTML, per-section renderers) is
-   possible.
+1. The largest modules, `src/ui/cv_builder_assets.py` and `src/ui/css_injection.py`, are
+   mostly CSS and JavaScript held in Python strings. Moving them into static files under
+   `src/assets/` would let a linter check them; the Python around them is small.
 2. Report-page snapshots live in memory (`_report_snapshot_store()` in `src/ui/app_utils.py`, an
    `@st.cache_resource` dict). Shareable `?rid=` links survive Streamlit reruns but not a server
-   restart. Production would want database-backed snapshots.
+   restart, and behind the load balancer they open only on the replica that made them.
+   Production would want database-backed snapshots.
 3. Saved comparisons are listed per user on **My Comparisons**, but opening one loads it into
    the session; there is no shareable permalink.
-4. *Not re-checked:* some static-page text (for example the privacy wording) may not be fully
-   aligned with the data the app actually stores.
+4. The privacy policy (`_PRIVACY_POLICY_BODY_MD` in `src/ui/guides.py`) was checked against
+   what the app stores on December 23, 2026. It has to change with the data model, and its
+   paragraph on Google's Gemini API tiers has to match the tier and terms the deployment uses.
 
 ---
 
@@ -355,6 +415,9 @@ elsewhere:
 py -3 -m pip install -r requirements.txt
 py -3 -m playwright install chromium
 py -3 -m streamlit run app.py
+
+# or the load-balanced stack: HAProxy + 3 replicas + Postgres on http://localhost:8080
+docker compose up --build
 ```
 
 Required settings (in `.env`):
@@ -370,13 +433,18 @@ SMTP, persistent login, Gemini limits, login throttling) is documented in
 ## 10) Key File Pointers
 
 - Routing and session orchestration: `app.py`
+- Widget-callback guard: `src/ui/callbacks.py` (`safe_callback`, on every on_click and
+  on_change callback)
 - Page list and URL helpers: `src/ui/app_utils.py` (`APP_PAGES`, `_build_page_href()`, the
   report snapshot store)
 - Upload and compare form: `src/ui/upload.py`
 - Comparison results page: `src/ui/compare_report.py`
 - Saved comparisons list: `src/ui/my_comparisons_page.py`
 - Single and multi analysis runners: `src/ui/analysis_runner.py`
-- Gemini orchestration and analysis assembly: `src/gemini_client.py`
+- Analysis assembly: `src/services/analysis.py`
+- Gemini calls, retries and cost limits: `src/llm.py`
+- Rate limits and client address: `src/rate_limit.py`, `src/client_identity.py`
+- Load balancer: `deploy/haproxy.cfg`
 - Prompt-injection fencing: `src/prompt_fence.py`
 - Scoring engine: `src/services/scoring.py`
 - Report rendering: `src/ui/report.py`
@@ -386,6 +454,6 @@ SMTP, persistent login, Gemini limits, login throttling) is documented in
 - Cover-letter pipeline: `src/cover_letter/service.py`, `src/cover_letter/generator.py`,
   `src/cover_letter/docx_builder.py`
 - Auth, sessions and cookies: `src/auth_utils.py`
-- ORM models and database init: `src/database.py`
+- ORM models and database init: `src/database.py`, migrations in `migrations/versions/`
 - Theme and style injection: `src/ui/theme.py`, `src/ui/css_injection.py`,
   `src/assets/ui/base_theme.css.tpl`

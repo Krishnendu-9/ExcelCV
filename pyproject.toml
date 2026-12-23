@@ -32,3 +32,19 @@ exclude = "(^venv/|^\\.venv/|^tmp_pdf_preview/)"
 # list as they are cleaned up.
 module = ["src.ui.*", "src.cover_letter.page"]
 ignore_errors = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q -p no:cacheprovider"
+filterwarnings = [
+  # Streamlit logs these when its functions run outside `streamlit run`; they are noise.
+  "ignore::UserWarning:streamlit",
+]
+
+[tool.coverage.run]
+source = ["src"]
+omit = ["src/ui/*", "src/cover_letter/page.py"]
+
+[tool.coverage.report]
+show_missing = false
+skip_covered = true

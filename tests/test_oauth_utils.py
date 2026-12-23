@@ -12,12 +12,10 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlparse
 
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-
-from src import auth_utils, oauth_utils
-from src.database import Base, User
+from src import auth_utils, database, oauth_utils
+from src.database import User
 from src.oauth_utils import build_google_auth_url
+from tests.temp_db import TempDatabaseTestCase
 
 # 64 hex chars: passes the strong-secret guard. Test-only value.
 _TEST_SECRET = "a5" * 32
@@ -36,13 +34,14 @@ def _sign_raw_state(payload_obj: dict) -> str:
     return f"{payload}.{sig}"
 
 
-class _SecretMixin(unittest.TestCase):
+class _SecretMixin(TempDatabaseTestCase):
+    """A strong session secret, and a fresh database for the single-use state records."""
+
     def setUp(self) -> None:
+        super().setUp()
         env = patch.dict("os.environ", {"SESSION_SECRET": _TEST_SECRET}, clear=False)
         env.start()
         self.addCleanup(env.stop)
-        oauth_utils._CONSUMED_STATE_NONCES.clear()
-        self.addCleanup(oauth_utils._CONSUMED_STATE_NONCES.clear)
 
 
 class OAuthUtilsTests(unittest.TestCase):
@@ -82,7 +81,6 @@ class OAuthStateBindingTests(_SecretMixin):
         attacker_state = oauth_utils.create_oauth_state_token(nonce=oauth_utils.new_oauth_nonce())
         victim_nonce = oauth_utils.new_oauth_nonce()
         self.assertIsNone(oauth_utils.parse_oauth_state_token(attacker_state, victim_nonce))
-        self.assertFalse(oauth_utils.validate_oauth_state_token(attacker_state, victim_nonce))
 
     def test_unbound_state_is_rejected(self) -> None:
         now = int(time.time())
@@ -251,7 +249,7 @@ class OAuthDefaultConfigFlowTests(_SecretMixin):
     def _run_full_flow(self) -> None:
         import app
 
-        self.assertFalse(auth_utils.is_persistent_login_enabled())
+        self.assertFalse(auth_utils._persistent_login_enabled())
         browser = _FakeBrowser()
         user = {"id": "u1", "email": "a@example.com", "full_name": "A"}
         userinfo = {"sub": "g1", "email": "a@example.com", "email_verified": True}
@@ -274,7 +272,7 @@ class OAuthDefaultConfigFlowTests(_SecretMixin):
                 patch.object(app.st, "context", browser.context()),
                 patch.object(app, "_set_query_params_atomic"),
                 patch("src.oauth_utils.exchange_code_for_userinfo", return_value=userinfo),
-                patch.object(app, "get_or_create_google_user", return_value=user),
+                patch.object(app, "get_or_create_google_user", return_value=(user, None)),
             ):
                 app._handle_oauth_callback()
 
@@ -292,41 +290,23 @@ class OAuthDefaultConfigFlowTests(_SecretMixin):
             self._run_full_flow()
 
 
-class ConsumedNonceEvictionTests(_SecretMixin):
-    """2c: the single-use record drops entries once their state has expired."""
+class ConsumedStateTests(_SecretMixin):
+    """A state accepted once is refused afterwards, by any app process."""
 
-    def test_expired_entries_are_evicted(self) -> None:
-        with patch("src.oauth_utils.time.time", return_value=1000.0):
-            for i in range(500):
-                self.assertTrue(oauth_utils._consume_nonce_digest(f"d{i}", 1000 + 600))
-        self.assertEqual(len(oauth_utils._CONSUMED_STATE_NONCES), 500)
+    def test_a_used_state_is_refused_even_after_the_process_restarts(self) -> None:
+        nonce = oauth_utils.new_oauth_nonce()
+        state = oauth_utils.create_oauth_state_token(nonce=nonce)
+        self.assertIsNotNone(oauth_utils.parse_oauth_state_token(state, nonce))
+        # The record lives in the database, not in this process: a fresh engine (what a
+        # restarted or second replica would open) still sees it.
+        database.configure_engine(database.engine.url.render_as_string(hide_password=False))
+        self.assertIsNone(oauth_utils.parse_oauth_state_token(state, nonce))
 
-        with patch("src.oauth_utils.time.time", return_value=1000.0 + 601):
-            self.assertTrue(oauth_utils._consume_nonce_digest("fresh", 1601 + 600))
-        self.assertEqual(list(oauth_utils._CONSUMED_STATE_NONCES), ["fresh"])
-
-    def test_unexpired_entries_are_kept(self) -> None:
-        with patch("src.oauth_utils.time.time", return_value=1000.0):
-            oauth_utils._consume_nonce_digest("a", 1600)
-        with patch("src.oauth_utils.time.time", return_value=1599.0):
-            self.assertFalse(oauth_utils._consume_nonce_digest("a", 1600))  # still spent
-            oauth_utils._consume_nonce_digest("b", 2199)
-        self.assertEqual(set(oauth_utils._CONSUMED_STATE_NONCES), {"a", "b"})
-
-    def test_eviction_through_real_states(self) -> None:
-        nonce_1 = oauth_utils.new_oauth_nonce()
-        with patch("src.oauth_utils.time.time", return_value=5000.0):
-            state_1 = oauth_utils.create_oauth_state_token(nonce=nonce_1)
-            self.assertIsNotNone(oauth_utils.parse_oauth_state_token(state_1, nonce_1))
-        nonce_2 = oauth_utils.new_oauth_nonce()
-        later = 5000.0 + oauth_utils._STATE_TTL_SECONDS + 1
-        with patch("src.oauth_utils.time.time", return_value=later):
-            state_2 = oauth_utils.create_oauth_state_token(nonce=nonce_2)
-            self.assertIsNotNone(oauth_utils.parse_oauth_state_token(state_2, nonce_2))
-        self.assertEqual(
-            list(oauth_utils._CONSUMED_STATE_NONCES),
-            [hashlib.sha256(nonce_2.encode()).hexdigest()],
-        )
+    def test_records_outlive_the_state_they_guard(self) -> None:
+        with patch("src.rate_limit.time.time", return_value=1000.0):
+            self.assertTrue(oauth_utils._consume_nonce_digest("d", 1600))
+        with patch("src.rate_limit.time.time", return_value=1599.0):
+            self.assertFalse(oauth_utils._consume_nonce_digest("d", 1600))
 
 
 def _mock_google(userinfo: dict):
@@ -340,26 +320,28 @@ def _mock_google(userinfo: dict):
     )
 
 
-class GoogleEmailVerifiedTests(unittest.TestCase):
-    """3b: an unverified Google email must never log in or link to an existing account."""
+class GoogleEmailVerifiedTests(TempDatabaseTestCase):
+    """Google sign-in never takes over an account it does not own."""
 
     def setUp(self) -> None:
-        engine = create_engine("sqlite://")
-        self.addCleanup(engine.dispose)  # close the pooled in-memory connection
-        Base.metadata.create_all(engine)
-        self.Session = sessionmaker(bind=engine)
-        db = self.Session()
+        super().setUp()
+        db = database.get_db()
         db.add(User(full_name="Victim", email="victim@example.com", hashed_password="bcrypt"))
+        db.add(
+            User(
+                full_name="Linked",
+                email="linked@example.com",
+                hashed_password=auth_utils.GOOGLE_ONLY_PASSWORD,
+                google_id="g-linked",
+            )
+        )
         db.commit()
         db.close()
-        get_db = patch.object(auth_utils, "get_db", side_effect=self.Session)
-        get_db.start()
-        self.addCleanup(get_db.stop)
 
-    def _victim_google_id(self):
-        db = self.Session()
+    def _user(self, email: str):
+        db = database.get_db()
         try:
-            return db.query(User).filter_by(email="victim@example.com").one().google_id
+            return db.query(User).filter_by(email=email).first()
         finally:
             db.close()
 
@@ -383,30 +365,49 @@ class GoogleEmailVerifiedTests(unittest.TestCase):
             {"sub": "attacker", "email": "victim@example.com", "email_verified": False},
         ):
             with self.subTest(info=info):
-                self.assertIsNone(auth_utils.get_or_create_google_user(info))
-                self.assertIsNone(self._victim_google_id())
+                user, error = auth_utils.get_or_create_google_user(info)
+                self.assertIsNone(user)
+                self.assertTrue(error)
+                self.assertIsNone(self._user("victim@example.com").google_id)
 
-    def test_verified_email_links_to_password_account(self) -> None:
-        user = auth_utils.get_or_create_google_user(
+    def test_verified_email_is_not_linked_to_a_password_account(self) -> None:
+        """Account pre-hijacking: whoever registered the address first keeps the password,
+        so linking a Google sign-in to that account would hand it the owner's data."""
+        user, error = auth_utils.get_or_create_google_user(
             {"sub": "g-victim", "email": "victim@example.com", "email_verified": True}
         )
-        self.assertEqual(user["email"], "victim@example.com")
-        self.assertEqual(self._victim_google_id(), "g-victim")
+        self.assertIsNone(user)
+        self.assertEqual(error, auth_utils.GOOGLE_LINK_REFUSED)
+        self.assertIsNone(self._user("victim@example.com").google_id)
+
+    def test_new_verified_email_creates_a_google_account(self) -> None:
+        user, error = auth_utils.get_or_create_google_user(
+            {"sub": "g-new", "email": "New@Example.com", "email_verified": True, "name": "N"}
+        )
+        self.assertIsNone(error)
+        self.assertEqual(user["email"], "new@example.com")
+        created = self._user("new@example.com")
+        self.assertEqual(created.google_id, "g-new")
+        self.assertEqual(created.hashed_password, auth_utils.GOOGLE_ONLY_PASSWORD)
+
+    def test_linked_google_id_signs_in(self) -> None:
+        user, error = auth_utils.get_or_create_google_user(
+            {"sub": "g-linked", "email": "linked@example.com", "email_verified": True}
+        )
+        self.assertIsNone(error)
+        self.assertEqual(user["email"], "linked@example.com")
 
     def test_unverified_email_does_not_create_account(self) -> None:
-        self.assertIsNone(
-            auth_utils.get_or_create_google_user({"sub": "s2", "email": "new@example.com"})
+        user, _error = auth_utils.get_or_create_google_user(
+            {"sub": "s2", "email": "new@example.com"}
         )
-        db = self.Session()
-        try:
-            self.assertIsNone(db.query(User).filter_by(email="new@example.com").first())
-        finally:
-            db.close()
+        self.assertIsNone(user)
+        self.assertIsNone(self._user("new@example.com"))
 
 
 class DatabaseHygieneTests(unittest.TestCase):
-    """The in-memory engine used by GoogleEmailVerifiedTests must be disposed, or the
-    suite prints "ResourceWarning: unclosed database" when the connection is collected."""
+    """The database used by GoogleEmailVerifiedTests must be disposed, or the suite
+    prints "ResourceWarning: unclosed database" when the connection is collected."""
 
     def test_email_verified_tests_leave_no_unclosed_database(self) -> None:
         suite = unittest.defaultTestLoader.loadTestsFromTestCase(GoogleEmailVerifiedTests)

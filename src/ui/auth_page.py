@@ -1,27 +1,23 @@
 """Login / Register / Forgot-Password page for the Streamlit app."""
 
 import base64
-import json
 import textwrap
 from pathlib import Path
 
 import streamlit as st
-import streamlit.components.v1 as components
 
 from src.auth_utils import (
     authenticate_user,
     begin_google_oauth,
-    build_session_cookie_header,
     check_login_throttle,
     check_password_reset_throttle,
     clear_login_failures,
     create_password_reset_token,
-    create_session_token,
     create_user,
-    is_persistent_login_enabled,
     login_user,
     record_login_failure,
     record_password_reset_attempt,
+    set_session_cookie,
     use_password_reset_token,
 )
 from src.email_utils import is_email_configured, send_password_reset_email
@@ -59,36 +55,13 @@ def _redirect_after_login(user_dict: dict, redirect_to: str) -> None:
     if target_page in {"", "auth"} or target_page not in APP_PAGES:
         target_page = "home"
 
-    if is_persistent_login_enabled():
-        token = create_session_token(user_dict)
-        cookie_value = build_session_cookie_header(token)
-        components.html(
-            f"""<script>
-(function() {{
-  var cookie = {json.dumps(cookie_value)};
-  try {{ document.cookie = cookie; }} catch(e) {{}}
-  try {{
-    var w = window.parent && window.parent !== window ? window.parent : window;
-    w.document.cookie = cookie;
-  }} catch(e) {{}}
-}})();
-</script>""",
-            height=0,
-        )
+    set_session_cookie(user_dict)
 
     st.session_state["page"] = target_page
     st.session_state.pop("auth_redirect", None)
     desired_params = {"page": target_page}
-    try:
-        if dict(st.query_params.to_dict()) != desired_params:
-            st.query_params.from_dict(desired_params)
-    except Exception:
-        try:
-            st.query_params.clear()
-            for k, v in desired_params.items():
-                st.query_params[k] = v
-        except Exception:
-            pass
+    if dict(st.query_params.to_dict()) != desired_params:
+        st.query_params.from_dict(desired_params)
     st.rerun()
 
 
@@ -337,16 +310,8 @@ def _base_css(t: dict) -> str:
     /* Suppress Streamlit's auto-generated heading anchor link icon that
        leaks next to the headline period in the brand panel. */
     .auth-brand-title a,
-    .auth-brand-title .anchor-link,
     .auth-brand-panel a[href^="#"] {{
         display: none !important;
-    }}
-    .auth-brand-subtitle {{
-        margin: 0;
-        color: {t["subtitle"]};
-        font-size: 0.98rem;
-        line-height: 1.5;
-        max-width: 42ch;
     }}
     .auth-brand-features {{
         margin: 0.1rem 0 0 0;
@@ -929,12 +894,6 @@ def _base_css(t: dict) -> str:
         background: {t["divider"]};
     }}
 
-    .auth-footer {{
-        text-align: center;
-        color: {t["footer"]};
-        font-size: 0.74rem;
-        margin-top: 0.02rem;
-    }}
 
     @media (max-width: 900px) {{
         .st-key-auth_shell {{

@@ -2,7 +2,7 @@
 
 Last verified against the repository on **2026-05-19**.
 
-This document tracks the current behavior of the Resume Builder page implemented in `src/ui/cv_builder_page.py` (and the recent split-out modules in the same package — see *Related Modules* below).
+This document tracks the current behavior of the Resume Builder page implemented in `src/ui/cv_builder_page.py` and the modules split out of it in the same package (see *Related modules* below).
 
 ## Scope
 - Route: `?page=resume-builder`
@@ -14,7 +14,11 @@ The original monolith was split into focused modules (all in `src/ui/`):
 
 | Module | Responsibility |
 |---|---|
-| `cv_builder_page.py` | Page composition, rendering, state lifecycle |
+| `cv_builder_page.py` | Page composition: the three panels, toolbar, saving, JSON backup, PDF download |
+| `cv_builder_state.py` | Session state: `_init_builder()`, `protect_builder_widget_state()`, `load_cv_into_builder()`, `collect_cv_data()` |
+| `cv_builder_forms.py` | The editor's per-section forms (`_experience_section()` and the rest) and the month/year date picker |
+| `cv_builder_html.py` | `generate_cv_html()`, the CV as HTML for the live preview and the PDF |
+| `cv_builder_assets.py` | The CSS and JavaScript the page injects, including the live-preview bridge `_inject_realtime_js()` |
 | `cv_builder_constants.py` | `TEMPLATE_CONFIGS` (`classic`, `creative`, `modern`), `TEMPLATE_CHOICES`, zoom levels, section order |
 | `cv_builder_pdf.py` | PDF export pipeline |
 | `cv_builder_preview_data.py` | Preview-data assembly |
@@ -34,11 +38,12 @@ The original monolith was split into focused modules (all in `src/ui/`):
 9. Apply final alignment overrides with `_inject_builder_final_alignment_overrides()`.
 
 ## State Persistence Guard
-To prevent content loss during reruns caused by sidebar actions (reorder, visibility, template/style changes) and visits to other pages, which make Streamlit drop the keys of widgets a run does not render, the builder applies `_protect_builder_widget_state()`:
+To prevent content loss during reruns caused by sidebar actions (reorder, visibility, template/style changes) and visits to other pages, which make Streamlit drop the keys of widgets a run does not render, the builder applies `protect_builder_widget_state()`:
 - Mirrors key `cvb_*` values into `cvb_state_mirror_v1`.
 - Restores missing keys when widgets are temporarily unmounted.
 - Runs at the start of `_init_builder()`, before the defaults, so a field dropped while another page was showing comes back with its value instead of an empty default, and again at the end.
 - Runs at the end of `load_cv_into_builder()`, so a CV opened from My CVs is mirrored at once and survives leaving the builder straight after opening it.
+- Runs at the start of every run in [app.py](../app.py) once a session has used the builder (`BUILDER_MIRROR_KEY` is set), so an edit sent with the nav click that leaves the builder is mirrored before Streamlit drops the field. `tests/test_builder_leave_edit.py` covers this.
 - Covers both fixed keys and dynamic row keys (`exp/edu/skill/project/lang/cert`).
 - Preserves user-entered middle-panel data while allowing normal delete behavior.
 - Does not cover an edit made in the same click as leaving the page: see [KNOWN_ISSUES.md §7](KNOWN_ISSUES.md#7-a-builder-edit-made-in-the-same-click-as-leaving-the-page-is-lost).

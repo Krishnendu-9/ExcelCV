@@ -1,7 +1,11 @@
 import unittest
 
 from src.services.scoring import (
+    _BULLET_CHARS_RE,
+    _DATE_RANGE_RE,
     _extract_requirement_phrases,
+    _line_has_metric,
+    build_jd_skill_matrix,
     calculate_final_score_breakdown,
     calculate_sections_order,
     calculate_tailoring,
@@ -118,6 +122,49 @@ Python, SQL
         joined = " | ".join(phrases)
         self.assertIn("solidity", joined)
         self.assertIn("smart contracts", joined)
+
+
+class TypographicCharacterTests(unittest.TestCase):
+    """The dash and bullet characters in the scoring regexes were stored double-encoded
+    ("\u00e2\u20ac\u201c" for an en dash), so real en dashes, em dashes and most bullet
+    glyphs never matched."""
+
+    def test_date_ranges_with_en_and_em_dashes(self) -> None:
+        for text in ("Feb 2025 \u2013 Present", "2019\u20142023", "Jan 2020 - Mar 2021"):
+            with self.subTest(text=text):
+                self.assertIsNotNone(_DATE_RANGE_RE.search(text))
+
+    def test_a_date_range_is_not_a_metric(self) -> None:
+        self.assertFalse(_line_has_metric("Software Engineer, Acme \u2013 2021 \u2013 Present"))
+        self.assertTrue(_line_has_metric("Cut build time by 40% \u2013 from 10 to 6 minutes"))
+
+    def test_bullet_glyphs(self) -> None:
+        for glyph in ("\u2022", "\u00b7", "\u25aa", "\u25b8", "\u25ba", "\u27a4", "*"):
+            with self.subTest(glyph=glyph):
+                self.assertIsNotNone(_BULLET_CHARS_RE.match(f"{glyph} Led the migration"))
+
+
+class JobDescriptionLabelTests(unittest.TestCase):
+    """Requirement labels and seniority words are not skills a resume can be missing."""
+
+    JD = (
+        "Senior Backend Engineer. Must have: Python, FastAPI, PostgreSQL, Docker, Kubernetes, "
+        "AWS. Nice to have: Airflow, Terraform. 5+ years building APIs and data pipelines."
+    )
+
+    def test_labels_and_seniority_are_not_skills(self) -> None:
+        skills = [row["skill"] for row in build_jd_skill_matrix("Python developer", self.JD)]
+        for word in ("nice", "must", "senior", "building", "have"):
+            self.assertNotIn(word, skills)
+        for skill in ("python", "fastapi", "postgresql", "airflow", "terraform"):
+            self.assertIn(skill, skills)
+
+    def test_full_match_reports_no_missing_label(self) -> None:
+        cv = "Python, FastAPI, PostgreSQL, Docker, Kubernetes, AWS, Airflow, Terraform, APIs, data pipelines."
+        missing = [
+            r["skill"] for r in build_jd_skill_matrix(cv, self.JD) if r["status"] == "Missing"
+        ]
+        self.assertNotIn("nice", missing)
 
 
 if __name__ == "__main__":

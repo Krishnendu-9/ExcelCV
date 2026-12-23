@@ -33,9 +33,8 @@ APP_PAGES: Dict[str, str] = {
     "explainable-scoring": "Explainable Scoring",
     "project-notes": "Project Notes",
     "how-it-works": "How It Works",
-    "interview-prep": "Interview Prep",
     "resume-tips": "Resume Tips",
-    "why-75-rejected": "Why 75% of Resumes Are Rejected",
+    "why-75-rejected": "The 75% ATS Rejection Myth",
     "pass-ats-scanner-2026": "How to Pass an ATS Scanner in 2026",
     "pdf-vs-docx": "PDF vs DOCX Resume",
     "ats-friendly-templates": "ATS-Friendly Resume Templates",
@@ -206,7 +205,7 @@ def _load_logo_data_uri(theme: str = "light") -> str:
     return f"data:image/png;base64,{encoded}"
 
 
-@st.cache_resource
+@st.cache_resource(show_spinner=False)
 def _report_snapshot_store() -> Dict[str, Dict[str, Any]]:
     """Process-wide in-memory store for recent report snapshots."""
     return {}

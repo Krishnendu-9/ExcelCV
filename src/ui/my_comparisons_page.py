@@ -113,10 +113,7 @@ def render_my_comparisons_page() -> None:
                     ):
                         if _load_saved_comparison_into_session(str(comparison.id)):
                             st.session_state["page"] = "compare-report"
-                            try:
-                                st.query_params["page"] = "compare-report"
-                            except Exception:
-                                pass
+                            st.query_params["page"] = "compare-report"
                             st.rerun()
                         else:
                             st.error("Could not load this comparison. It may have been deleted.")

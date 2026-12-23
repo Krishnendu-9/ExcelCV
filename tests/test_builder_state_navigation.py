@@ -1,7 +1,7 @@
 """Leaving the resume builder and coming back must not empty its fields.
 
 Streamlit drops a widget's session-state key on any run that does not render the widget,
-so visiting another page drops every builder field. _protect_builder_widget_state() keeps
+so visiting another page drops every builder field. protect_builder_widget_state() keeps
 a mirror of them and puts them back. Two gaps let the data go. _init_builder() filled the
 dropped base keys (the personal details and summary) with "" before the mirror could
 restore them, and a CV opened from My CVs was never mirrored until the next builder

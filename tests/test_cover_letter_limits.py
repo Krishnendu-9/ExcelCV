@@ -3,7 +3,7 @@
 import unittest
 from unittest.mock import MagicMock, patch
 
-from src import gemini_client, prompt_fence
+from src import input_limits, llm, prompt_fence
 from src.cover_letter import generator, service, validators
 from src.cover_letter.models import CoverLetterRequest
 
@@ -37,14 +37,14 @@ class _MockedGeneration:
 
     def __enter__(self):
         self.get_api_key = MagicMock(return_value="test-key")
-        self.genai = MagicMock()
-        self.generate = MagicMock(side_effect=RuntimeError("stop before the model"))
+        self.client = MagicMock()
+        self.generate = MagicMock(side_effect=llm.AIError("Could not generate (test stub)"))
         self.rate_limit = MagicMock()
         self._patches = [
-            patch.object(generator, "get_api_key", self.get_api_key),
-            patch.object(generator, "genai", self.genai),
-            patch.object(generator, "_generate_json", self.generate),
-            patch.object(gemini_client, "_enforce_gemini_rate_limit", self.rate_limit),
+            patch.object(llm, "get_api_key", self.get_api_key),
+            patch.object(llm, "_client", self.client),
+            patch.object(llm, "generate_json", self.generate),
+            patch.object(llm, "charge_ai_call", self.rate_limit),
             patch.object(prompt_fence, "new_delimiter", return_value=_DELIM),
         ]
         for p in self._patches:
@@ -72,7 +72,7 @@ class FieldCapTests(unittest.TestCase):
                     generator.generate_cover_letter_draft(_request(**{field: "x" * (cap + 1)}))
                 mocked.rate_limit.assert_not_called()  # a rejected input spends no slot
                 mocked.get_api_key.assert_not_called()
-                mocked.genai.configure.assert_not_called()
+                mocked.client.assert_not_called()
                 mocked.generate.assert_not_called()
 
     def test_a_megabyte_of_additional_information_is_rejected(self) -> None:
@@ -90,7 +90,7 @@ class FieldCapTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "Could not generate"):
                     generator.generate_cover_letter_draft(_request(**{field: value}))
                 mocked.rate_limit.assert_called_once()
-                prompt = mocked.generate.call_args_list[0].args[1]
+                prompt = mocked.generate.call_args_list[0].args[0]
                 self.assertIn(value, prompt)
 
     def test_prompt_builder_bounds_fields_even_without_validation(self) -> None:
@@ -122,11 +122,11 @@ class CandidateNameTests(unittest.TestCase):
 
 class WorstCaseRequestTests(unittest.TestCase):
     def test_prompt_is_bounded_by_template_plus_caps(self) -> None:
-        cv_cap = gemini_client.DEFAULT_MAX_CV_INPUT_CHARS
+        cv_cap = input_limits.DEFAULT_MAX_CV_INPUT_CHARS
         jd_cap = 40000
         with (
-            patch.object(gemini_client, "_MAX_CV_INPUT_CHARS", cv_cap),
-            patch.object(gemini_client, "_MAX_JD_INPUT_CHARS", jd_cap),
+            patch.object(input_limits, "_MAX_CV_INPUT_CHARS", cv_cap),
+            patch.object(input_limits, "_MAX_JD_INPUT_CHARS", jd_cap),
         ):
             empty = generator._build_prompt(
                 CoverLetterRequest(cv_text="", job_title="", company_name=""), _DELIM

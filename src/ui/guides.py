@@ -19,6 +19,7 @@ All articles use the byline "ExcelCV Editorial Team". Adding/reordering guides
 only requires editing ``GUIDES_META`` and ``SECTIONS`` — no code changes.
 """
 
+import html
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
@@ -26,7 +27,9 @@ from typing import Any, Dict, List, Tuple
 import streamlit as st
 import streamlit.components.v1 as components
 
+from src.config import support_email
 from src.ui.app_utils import _build_page_href, _nav_link_attrs
+from src.ui.callbacks import safe_callback
 
 # ---------------------------------------------------------------------------
 # Metadata
@@ -38,20 +41,20 @@ EDITORIAL_BYLINE = "ExcelCV Editorial Team"
 
 GUIDES_META: Dict[str, Dict[str, Any]] = {
     "why-75-rejected": {
-        "title": "Why 75% of Resumes Are Rejected Before a Human Sees Them",
+        "title": 'The "75% of Resumes Are Rejected" Myth, and What ATS Systems Really Do',
         "tag": "Resume Help",
         "date": "May 20, 2026",
         "read_time": "7 min read",
         "summary": (
-            "Three out of four resumes never reach a recruiter. Here's where the "
-            "75% number comes from, why it happens, and what to fix first."
+            "The 75% rejection figure has no published source. Here's what an ATS "
+            "actually does with your resume, and what to fix first."
         ),
         "related": [
             "pass-ats-scanner-2026",
             "pdf-vs-docx",
             "keywords-software-engineers",
         ],
-        "tags": ["ATS rejection", "applicant tracking", "resume statistics", "job search"],
+        "tags": ["ATS myths", "applicant tracking", "resume statistics", "job search"],
     },
     "pass-ats-scanner-2026": {
         "title": "How to Pass an ATS Scanner in 2026: Step-by-Step Guide",
@@ -361,12 +364,9 @@ def inject_guides_css() -> None:
         [data-testid="stElementContainer"]:has(> .excelcv-guide-toc),
         [data-testid="stElementContainer"]:has(> .excelcv-guide-section),
         [data-testid="stElementContainer"]:has(> .excelcv-guide-faq),
-        [data-testid="stElementContainer"]:has(> .excelcv-guide-breadcrumb),
-        [data-testid="stElementContainer"]:has(> .excelcv-guide-back-link),
         [data-testid="stElementContainer"]:has(> .excelcv-guide-tag-chip),
         [data-testid="stElementContainer"]:has(> .excelcv-guide-article-title),
         [data-testid="stElementContainer"]:has(> .excelcv-guide-byline),
-        [data-testid="stElementContainer"]:has(> .excelcv-guide-article-meta),
         [data-testid="stElementContainer"]:has(> .excelcv-guide-article-body),
         [data-testid="stElementContainer"]:has(> .excelcv-guide-article-layout),
         [data-testid="stElementContainer"]:has(> .excelcv-guide-continue),
@@ -647,32 +647,6 @@ def inject_guides_css() -> None:
         }}
 
         /* Article shell */
-        .excelcv-guide-breadcrumb {{
-            color: {p["text_muted"]} !important;
-            font-size: 0.88rem;
-            margin: 6px 0 14px;
-        }}
-        .excelcv-guide-breadcrumb a {{
-            color: {p["text_muted"]} !important;
-            text-decoration: none;
-        }}
-        .excelcv-guide-breadcrumb a:hover {{
-            color: {p["accent"]} !important;
-            text-decoration: underline;
-        }}
-        .excelcv-guide-breadcrumb-sep {{
-            margin: 0 6px;
-            opacity: 0.6;
-        }}
-        .excelcv-guide-back-link {{
-            color: {p["accent"]} !important;
-            text-decoration: none;
-            font-size: 0.92rem;
-            font-weight: 600;
-        }}
-        .excelcv-guide-back-link:hover {{
-            text-decoration: underline;
-        }}
         .excelcv-guide-tag-chip {{
             display: inline-block;
             font-size: 0.74rem;
@@ -722,16 +696,6 @@ def inject_guides_css() -> None:
         }}
         .excelcv-guide-byline strong {{
             color: {p["text_primary"]} !important;
-        }}
-        .excelcv-guide-article-meta {{
-            color: {p["text_muted"]} !important;
-            font-size: 0.84rem;
-            margin: 0 0 22px;
-            display: flex;
-            gap: 12px;
-        }}
-        .excelcv-guide-article-meta .dot {{
-            opacity: 0.5;
         }}
         /* Two-column article layout: main body on the left, sticky TOC rail
            on the right. The body retains a comfortable max-width for reading
@@ -979,6 +943,7 @@ def _guide_nav_button_key(slug: str) -> str:
     return f"nav_action_{normalized}"
 
 
+@safe_callback
 def _navigate_to_guide_page(slug: str) -> None:
     """Bridge-button callback: swap st.session_state['page'] to ``slug``.
 
@@ -991,12 +956,7 @@ def _navigate_to_guide_page(slug: str) -> None:
     """
     st.session_state["page"] = str(slug)
     st.session_state.pop("nav_action_pending", None)
-    try:
-        st.query_params["page"] = str(slug)
-    except Exception:
-        # Older Streamlit versions don't expose dict-style writes — silently
-        # fall back to the JS-based URL sync if so.
-        pass
+    st.query_params["page"] = str(slug)
 
 
 def _emit_guide_nav_bridges() -> None:
@@ -1154,19 +1114,11 @@ def _load_guide_markdown(slug: str) -> str | None:
         return None
 
 
-def _section_for_guide(slug: str) -> Dict[str, Any] | None:
-    """Look up which pillar section a guide belongs to (for breadcrumb)."""
-    for section in SECTIONS:
-        if slug in section["guides"]:
-            return section
-    return None
-
-
 _H2_PATTERN = re.compile(r"^## (.+)$", re.MULTILINE)
 _SLUG_NON_ALNUM = re.compile(r"[^a-z0-9]+")
 # Strip apostrophes (straight and curly) BEFORE the non-alphanumeric pass so
 # that "Don't" becomes "dont" rather than "don-t" — the awkward ``-t-``
-# artifact was breaking clicks on the "Don't Be in the 75%" TOC link.
+# artifact was breaking clicks on a "Don't …" TOC link.
 _SLUG_STRIP_CHARS = str.maketrans("", "", "'’‘“”")
 
 
@@ -1237,8 +1189,8 @@ def render_resume_tips_pillar() -> None:
 
     pillar_title = "Resume Tips: The Complete ATS Guide"
     pillar_lede = (
-        "Roughly <strong>75% of resumes</strong> get filtered out by Applicant "
-        "Tracking Systems before a human ever sees them. This guide is the "
+        "Most applications are searched, ranked and parsed by an <strong>Applicant "
+        "Tracking System</strong> before a person reads them. This guide is the "
         "complete playbook — covering format, keywords, AI-based ranking, "
         "and the layout fixes that match what modern ATS platforms actually "
         "look for. Seven in-depth guides, organized so you can read just the "
@@ -1943,44 +1895,69 @@ def render_cover_letter_guide() -> None:
 # Privacy Policy
 # ---------------------------------------------------------------------------
 
+# Where the policy and terms name the support address; filled in from SUPPORT_EMAIL when
+# the page renders.
+_SUPPORT_EMAIL_SLOT = "{support_email}"
+
 # Only states what the app actually does. Avoid generic legal boilerplate that
-# can't be backed by the code (no GDPR DSR endpoints, no specific retention
-# windows, no third-party-processor list beyond the ones we genuinely call).
+# can't be backed by the code (no GDPR DSR endpoints, no third-party-processor list
+# beyond the ones we genuinely call). Checked against the code on December 23, 2026:
+# change it together with what the app stores. The Gemini paragraph describes Google's
+# unpaid and paid tiers; check it against Google's current terms when deploying.
 _PRIVACY_POLICY_BODY_MD = """\
 ## Overview
 
 This policy explains what information ExcelCV collects when you use the
 application, how it's used, and the controls you have over it. ExcelCV is an
-educational and portfolio project — the data we process is what you provide
+educational and portfolio project. The data it handles is what you provide
 while using the features (resume analysis, comparisons, cover letter
-generation, resume building) and what's needed to keep your account working.
+generation, resume building) and what's needed to keep your account working
+and protect it from abuse.
 
-If you have questions after reading this, email **support@excelcv.app**.
+If you have questions after reading this, email **{support_email}**.
 
 ## Information We Collect
 
-**Account information** — when you create an account: your email address, a
-bcrypt-hashed password (we never store the plaintext), and your display name.
-If you sign in with Google OAuth, we receive only the email address and name
-your Google account exposes to apps you authorize.
+**Account information**: when you create an account, your email address, a
+bcrypt-hashed password (the plaintext is never stored) and your display name.
+If you sign in with Google, we receive your email address and name, and we
+store your Google account ID so the same Google account signs in to the same
+ExcelCV account. No other Google account data is accessed.
 
-**Content you submit** — resume files (PDF/DOCX), job descriptions you paste,
-cover-letter inputs, and any resume you build with the Resume Builder. The
-extracted text from uploaded files is processed by our AI provider to generate
-the analysis or output you requested.
+**Content you submit**: resume files (PDF/DOCX), job descriptions you paste,
+cover-letter inputs, and any resume you build with the Resume Builder. Text
+is extracted from uploaded files and sent to our AI provider to produce the
+analysis or draft you asked for. The uploaded file itself is not stored.
 
-**Saved artifacts** — if you're signed in, every CV you build, analysis you
-run, and multi-resume comparison you save is persisted in our database under
-your account so you can retrieve it later.
+**Saved work**: you need an account to run an analysis or a comparison, and
+each one is saved under your account so you can open it again later. A saved
+analysis keeps the file name, the job description and the full result,
+which includes excerpts of your resume's text (for example quoted bullet
+points, and any hidden text that was found). A saved comparison keeps the
+job description and the same kind of result for each resume. CVs you save in
+the Resume Builder are stored with all their content. Cover letters are not
+stored: a draft exists only on the page until you download or copy it.
 
-**Session information** — a signed session cookie is set when you check
-*"Remember me"* at sign-in, keeping you logged in across browser restarts.
-Your theme preference (light/dark) is stored in your browser's localStorage.
+**Report links**: so that a report can be reopened from its link (for
+example in a new tab), a copy of it, including the extracted resume text, is
+held in the server's memory. Only the account that created it can open it,
+the server keeps the most recent 200, and they are discarded when the server
+restarts.
 
-**What we do NOT collect** — no analytics trackers, no advertising cookies,
-no session replay, no behavioral profiling. We do not sell or share your
-resume content with anyone other than the AI provider needed to produce the
-analysis.
+**Abuse protection**: to limit sign-in attempts, password-reset requests,
+sign-ups and AI usage, the app keeps short-lived counters keyed on your IP
+address, your email address or your account. They are deleted automatically
+once their time window has passed, after a day at most.
+
+**Server logs**: the load balancer logs each request's IP address, time,
+method and path. Query strings are not logged, so links such as password
+reset links do not end up in the logs. How long logs are kept depends on the
+hosting setup.
+
+**What we do NOT collect**: no analytics trackers, no advertising cookies,
+no session replay, no behavioral profiling. We do not sell your data or share
+your resume content with anyone other than the AI provider needed to produce
+the result.
 
 ## How We Use Your Information
 
@@ -1988,52 +1965,69 @@ The data above is used to:
 
 - Produce the feature you requested (CV analysis, multi-resume comparison,
   cover-letter draft, resume PDF export).
-- Persist your account, saved CVs, analyses, and comparisons so you can
-  return to them later.
-- Send transactional email — password reset links and acknowledgements when
-  you submit the contact form.
+- Keep your account, saved CVs, analyses and comparisons so you can return
+  to them later.
+- Protect accounts and the service from abuse (the counters and logs above).
+- Send transactional email: password reset links, and an acknowledgement
+  when you send a message through the contact or feedback form.
 
-ExcelCV does not train any model on your resume content. Data sent to the
-Google Gemini API is processed according to Google's Gemini API terms.
+ExcelCV does not train any model on your content. See *Third-Party Services*
+for what Google does with what it receives.
 
 ## Third-Party Services
 
 ExcelCV relies on a small, named set of external services:
 
-- **Google OAuth** — sign-in only. When you sign in with Google, your email
-  address and profile name are shared with us; no other Google account data
-  is accessed.
-- **Google Gemini API** — your resume text and job description are sent to
-  Google's Gemini model to produce the analysis or cover-letter draft. Usage
-  is governed by Google's Gemini API terms.
-- **SMTP email provider** — transactional email (password resets, contact-form
-  responses). Recipient addresses and message bodies pass through this
-  provider to be delivered.
+- **Google sign-in** — when you sign in with Google, Google shares your email
+  address, name and account ID with us.
+- **Google Gemini API** — your resume text, job description and cover-letter
+  inputs are sent to Google's Gemini models to produce the result. Use of
+  that content is governed by Google's Gemini API terms. On Google's unpaid
+  Gemini API tier, Google may use submitted content to improve its products,
+  and human reviewers may read it. On the paid tier, Google does not use it
+  for that.
+- **SMTP email provider** — transactional email (password resets, contact
+  and feedback messages and their acknowledgements). Recipient addresses and
+  message bodies pass through this provider to be delivered.
 
 No third-party analytics, advertising, or tracking services are integrated.
 
 ## Cookies and Local Storage
 
-ExcelCV uses cookies and local storage strictly for functional purposes:
+ExcelCV uses cookies and local storage only for the site to work:
 
-- **Session cookie** — set when you sign in and select *"Remember me"*. Lets
-  you stay signed in across browser restarts. Signing out clears it.
-- **Theme preference** — your light/dark choice is stored in browser
-  localStorage so the page renders correctly on your next visit.
+- **Sign-in** — by default you stay signed in while the browser tab is open,
+  and no sign-in cookie is set. If the site's operator turns on persistent
+  login, signing in also sets an `excelcv_session` cookie that keeps you
+  signed in for up to 3 days. It holds a random token whose fingerprint is
+  stored on the server, and signing out cancels it. Changing or resetting
+  your password signs out every other session.
+- **Server routing** — the `EXCELCV_SRV` cookie records which of the
+  application's servers is holding your session, so your requests keep
+  reaching it.
+- **Request protection** — the application framework (Streamlit) sets a
+  cookie that protects file uploads against cross-site request forgery.
+- **Theme preference** — your light/dark choice is stored in your browser's
+  localStorage (`excelcv_theme`) so the page renders correctly on your next
+  visit.
 
 No tracking, analytics, or advertising cookies are set.
 
 ## Data Retention and Deletion
 
-- **Saved artifacts** (built CVs, analyses, comparisons) remain in the
-  database until you delete them from the My CVs / My Analyses / My
-  Comparisons pages, or until you delete your account.
-- **Guest sessions** keep analysis data only for the current browser session
-  — closing the tab discards it.
+- **Saved work** (built CVs, analyses, comparisons) stays in the database
+  until you delete it from the My CVs / My Analyses / My Comparisons pages,
+  or until you delete your account.
+- **Report links** stay in server memory until newer reports push them out
+  or the server restarts.
+- **Abuse-protection counters** are deleted once their window ends, within a
+  day.
 - **Account deletion** — Settings → Delete account removes your account
-  record and all associated CVs, analyses, and comparisons from the database.
-- **Email logs** — outgoing transactional emails follow the retention
-  defaults of our SMTP provider.
+  record, your CVs, analyses and comparisons, your password-reset links and
+  saved sign-ins, and the abuse-protection counters keyed on your email
+  address.
+- **Server logs and email** follow the retention of the hosting setup and of
+  our SMTP provider.
 
 ## Your Rights and Choices
 
@@ -2043,11 +2037,11 @@ No tracking, analytics, or advertising cookies are set.
   detail view; every saved CV can be exported as JSON or PDF from the Resume
   Builder.
 - **Correction** — change your account email and password from Settings.
-- **Deletion** — delete individual artifacts from their list pages, or
-  delete your account from Settings to wipe everything.
+- **Deletion** — delete individual items from their list pages, or delete
+  your account from Settings to remove everything listed above.
 
 If any of these don't behave as described, email
-**support@excelcv.app** and we'll look into it.
+**{support_email}** and we'll look into it.
 
 ## Changes to This Policy
 
@@ -2058,15 +2052,15 @@ URL.
 ## Contact
 
 For questions about this policy, or about specific data tied to your
-account, email **support@excelcv.app**.
+account, email **{support_email}**.
 """
 
 
 _PRIVACY_POLICY_META = {
     "title": "Privacy Policy",
     "tag": "Legal",
-    "date": "May 21, 2026",
-    "read_time": "3 min read",
+    "date": "December 23, 2026",
+    "read_time": "5 min read",
 }
 
 
@@ -2113,7 +2107,9 @@ def render_privacy_policy() -> None:
         unsafe_allow_html=True,
     )
 
-    anchored_md, toc_entries = _extract_toc_and_anchor_headings(_PRIVACY_POLICY_BODY_MD)
+    anchored_md, toc_entries = _extract_toc_and_anchor_headings(
+        _PRIVACY_POLICY_BODY_MD.replace(_SUPPORT_EMAIL_SLOT, support_email())
+    )
     if toc_entries:
         toc_items = "".join(
             f'<li><a href="#{entry["id"]}" data-smooth-scroll="#{entry["id"]}" data-toc-target="{entry["id"]}">{entry["text"]}</a></li>'
@@ -2220,12 +2216,13 @@ def render_privacy_policy() -> None:
         )
 
     # Compact closing card — single contact line, no CTA carousel.
+    support = html.escape(support_email())
     st.markdown(
-        """
+        f"""
         <div class="excelcv-guide-continue">
             <h3>Questions about this policy?</h3>
             <p class="excelcv-guide-continue-sub">
-                Email <a href="mailto:support@excelcv.app">support@excelcv.app</a>
+                Email <a href="mailto:{support}">{support}</a>
                 and we'll get back to you.
             </p>
         </div>
@@ -2261,7 +2258,7 @@ If you signed in with Google OAuth, the same applies to your Google account.
 You agree to:
 
 - Provide accurate contact information at sign-up.
-- Notify us at **support@excelcv.app** if you believe your account has been
+- Notify us at **{support_email}** if you believe your account has been
   accessed without your permission.
 - Use one account per person — don't share credentials.
 
@@ -2358,7 +2355,7 @@ URL.
 
 ## Contact
 
-Questions about these terms? Email **support@excelcv.app**.
+Questions about these terms? Email **{support_email}**.
 """
 
 
@@ -2412,7 +2409,9 @@ def render_terms_of_service() -> None:
         unsafe_allow_html=True,
     )
 
-    anchored_md, toc_entries = _extract_toc_and_anchor_headings(_TERMS_OF_SERVICE_BODY_MD)
+    anchored_md, toc_entries = _extract_toc_and_anchor_headings(
+        _TERMS_OF_SERVICE_BODY_MD.replace(_SUPPORT_EMAIL_SLOT, support_email())
+    )
     if toc_entries:
         toc_items = "".join(
             f'<li><a href="#{entry["id"]}" data-smooth-scroll="#{entry["id"]}" data-toc-target="{entry["id"]}">{entry["text"]}</a></li>'
@@ -2516,12 +2515,13 @@ def render_terms_of_service() -> None:
             height=0,
         )
 
+    support = html.escape(support_email())
     st.markdown(
-        """
+        f"""
         <div class="excelcv-guide-continue">
             <h3>Questions about these terms?</h3>
             <p class="excelcv-guide-continue-sub">
-                Email <a href="mailto:support@excelcv.app">support@excelcv.app</a>
+                Email <a href="mailto:{support}">{support}</a>
                 and we'll get back to you.
             </p>
         </div>

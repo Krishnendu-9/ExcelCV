@@ -40,8 +40,13 @@ _PATH_SUFFIXES = (
     ".gitkeep",
     ".gitignore",
     ".gitattributes",
+    ".dockerignore",
+    ".ini",
+    ".cfg",
+    ".mako",
+    "Dockerfile",
 )
-_DOTFILES = frozenset({".gitignore", ".gitattributes"})
+_DOTFILES = frozenset({".gitignore", ".gitattributes", ".dockerignore"})
 
 
 def _read(rel: str) -> str:
@@ -84,7 +89,9 @@ def _repo_files() -> frozenset[str]:
         encoding="utf-8",
     )
     if result.returncode == 0:
-        return frozenset(name for name in result.stdout.split("\0") if name)
+        # -c still lists a tracked file deleted in the working tree; it is gone.
+        names = (name for name in result.stdout.split("\0") if name)
+        return frozenset(name for name in names if (REPO_ROOT / name).exists())
     return frozenset(p.relative_to(REPO_ROOT).as_posix() for p in repo_text_files())
 
 
@@ -111,19 +118,10 @@ def _db_path_is_data_excelcv_db() -> bool:
     return database.DB_PATH == str(REPO_ROOT / "data" / "excelcv.db")
 
 
-def _report_scripts_write_docs_submission() -> bool:
-    line = '_OUT_DIR = _REPO_ROOT / "docs" / "submission"'
-    return all(
-        line in _read(f"scripts/{name}")
-        for name in ("generate_minor_report.py", "generate_changes_report.py")
-    )
-
-
 # Named on purpose although git does not track them: each is created at run time, and
 # the check ties the name to the code that creates it.
 _RUNTIME_PATHS = {
     "data/excelcv.db": _db_path_is_data_excelcv_db,
-    "docs/submission/": _report_scripts_write_docs_submission,
 }
 
 
@@ -217,7 +215,7 @@ class LayoutCoverageTests(unittest.TestCase):
 
     def test_largest_module_claim(self) -> None:
         sizes = {f: len(_read(f).splitlines()) for f in _repo_files() if f.endswith(".py")}
-        self.assertEqual(max(sizes, key=lambda f: sizes[f]), "src/ui/cv_builder_page.py")
+        self.assertEqual(max(sizes, key=lambda f: sizes[f]), "src/ui/cv_builder_assets.py")
 
 
 def _literal_keys(rel: str, name: str) -> set[str]:

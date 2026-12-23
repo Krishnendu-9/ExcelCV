@@ -8,6 +8,7 @@ from typing import Any
 import streamlit as st
 import streamlit.components.v1 as components
 
+from src.services.scoring_constants import issue_tier
 from src.ui.app_utils import (
     _clear_comparison_run_artifacts,
     _nav_link_attrs,
@@ -128,10 +129,19 @@ def _scroll_to_top_once() -> None:
     )
 
 
+# Row keys are stored in saved comparisons, so a metric that was renamed keeps its old
+# key and gets its current name only where people read it.
+COLUMN_LABELS = {"ATS Parse": "Text Extraction"}
+
+
+def column_label(key: str) -> str:
+    return COLUMN_LABELS.get(key, key)
+
+
 def _comparison_rows_to_csv(rows: list[dict[str, object]], ordered_columns: list[str]) -> str:
     buffer = StringIO()
     writer = csv.DictWriter(buffer, fieldnames=ordered_columns, extrasaction="ignore")
-    writer.writeheader()
+    writer.writerow({key: column_label(key) for key in ordered_columns})
     for row in rows:
         writer.writerow({key: row.get(key, "") for key in ordered_columns})
     return buffer.getvalue()
@@ -174,7 +184,7 @@ def _build_top_match_card_html(best: dict[str, object]) -> str:
         "</div>"
         '<div class="compare-top-card__metrics">'
         f'<span class="compare-top-card__metric">JD Alignment <strong>{jd}</strong></span>'
-        f'<span class="compare-top-card__metric">ATS Parse <strong>{ats}</strong></span>'
+        f'<span class="compare-top-card__metric">Text Extraction <strong>{ats}</strong></span>'
         f'<span class="compare-top-card__metric">Sections <strong>{sections}</strong></span>'
         f'<span class="compare-top-card__metric">Issues <strong>{issues}</strong></span>'
         "</div>"
@@ -207,7 +217,7 @@ def _render_resume_drilldowns(rows: list[dict[str, Any]]) -> None:
             analysis = row.get("_analysis") if isinstance(row, dict) else None
             metric_cols = st.columns(4)
             metric_cols[0].metric("JD Alignment", int(row.get("JD Alignment", 0) or 0))
-            metric_cols[1].metric("ATS Parse", int(row.get("ATS Parse", 0) or 0))
+            metric_cols[1].metric("Text Extraction", int(row.get("ATS Parse", 0) or 0))
             metric_cols[2].metric("Sections", int(row.get("Sections", 0) or 0))
             metric_cols[3].metric("Issues", int(row.get("Issues", 0) or 0))
 
@@ -217,6 +227,14 @@ def _render_resume_drilldowns(rows: list[dict[str, Any]]) -> None:
                     "Re-run the comparison to see detailed reasoning."
                 )
                 continue
+
+            hidden_text = [str(s) for s in (analysis.get("hidden_text") or []) if str(s).strip()]
+            if hidden_text:
+                st.warning(
+                    "This file contains text a reader cannot see (white, tiny or invisible). "
+                    "It was left out of the scores: "
+                    + "; ".join(f'"{snippet}"' for snippet in hidden_text[:5])
+                )
 
             summary = str(analysis.get("summary", "")).strip()
             if summary:
@@ -267,11 +285,8 @@ def _render_resume_drilldowns(rows: list[dict[str, Any]]) -> None:
                     )
                     st.session_state["report_snapshot_id"] = snapshot_id
                     st.session_state["page"] = "report"
-                    try:
-                        st.query_params["page"] = "report"
-                        st.query_params["rid"] = snapshot_id
-                    except Exception:
-                        pass
+                    st.query_params["page"] = "report"
+                    st.query_params["rid"] = snapshot_id
                     st.rerun()
 
 
@@ -330,12 +345,8 @@ def _score_tier_class(score: int) -> str:
 
 
 def _issue_tier_class(issues: int) -> str:
-    """Inverse of score tier — fewer issues is better."""
-    if issues <= 5:
-        return "issue-good"
-    if issues <= 15:
-        return "issue-medium"
-    return "issue-high"
+    """Inverse of score tier — fewer issues is better (bands in scoring_constants)."""
+    return f"issue-{issue_tier(issues)}"
 
 
 def _render_jd_context_expander() -> None:
@@ -356,7 +367,7 @@ _SORT_OPTIONS: list[tuple[str, str, bool]] = [
     ("Final Score (high → low)", "Final Score", True),
     ("Final Score (low → high)", "Final Score", False),
     ("JD Alignment (high → low)", "JD Alignment", True),
-    ("ATS Parse (high → low)", "ATS Parse", True),
+    ("Text Extraction (high → low)", "ATS Parse", True),
     ("Sections (high → low)", "Sections", True),
     ("Issues (low → high)", "Issues", False),
     ("Issues (high → low)", "Issues", True),
@@ -464,7 +475,7 @@ def _render_comparison_table_html(
         ("Resume", "compare-th compare-th--name"),
         ("Final", "compare-th compare-th--num"),
         ("JD Align", "compare-th compare-th--num"),
-        ("ATS Parse", "compare-th compare-th--num"),
+        ("Text Extraction", "compare-th compare-th--num"),
         ("Sections", "compare-th compare-th--num"),
         ("Issues", "compare-th compare-th--num"),
     ]
@@ -508,9 +519,15 @@ def _render_comparison_table_html(
             f'<td class="compare-td compare-td--num compare-td--{issue_tier}">{issues}</td>'
         )
 
+        hidden_flag = (
+            '<span class="compare-hidden-flag" title="This file contains text a reader cannot '
+            'see. It was left out of the scores.">hidden text</span>'
+            if row.get("Hidden Text") == "Yes"
+            else ""
+        )
         body_rows.append(
             f'<tr class="{row_cls}">{rank_cell}'
-            f'<td class="compare-td compare-td--name" title="{name}">{name}</td>'
+            f'<td class="compare-td compare-td--name" title="{name}">{name}{hidden_flag}</td>'
             f"{score_cells}{issues_cell}</tr>"
         )
 
@@ -590,6 +607,7 @@ def render_compare_report_page() -> None:
         "Sections",
         "Issues",
         "Top Missing Skills",
+        "Hidden Text",
     ]
 
     # Primary section mirrors the Analyze CV homepage layout:
@@ -645,10 +663,7 @@ def render_compare_report_page() -> None:
             if st.button("Clear results", key="clear_compare_results_report", width="stretch"):
                 _clear_comparison_run_artifacts()
                 st.session_state["page"] = "compare-cv"
-                try:
-                    st.query_params["page"] = "compare-cv"
-                except Exception:
-                    pass
+                st.query_params["page"] = "compare-cv"
                 st.rerun()
         with action_cols[2]:
             comparison_csv = _comparison_rows_to_csv(sorted_rows, csv_columns)

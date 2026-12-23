@@ -363,6 +363,21 @@ WORD_SYNONYMS: Dict[str, list] = {
 }
 
 
+# Colour bands for a 0-100 score, shared by the report, the comparison and the list
+# pages so a score is the same colour everywhere.
+SCORE_GOOD_MIN = 80
+SCORE_MEDIUM_MIN = 60
+
+
+def score_tier(score: float) -> str:
+    """Return "good", "medium" or "low" for a 0-100 score."""
+    if score >= SCORE_GOOD_MIN:
+        return "good"
+    if score >= SCORE_MEDIUM_MIN:
+        return "medium"
+    return "low"
+
+
 # Colour bands for a comparison's Issues column: totals from
 # src/ui/common.report_issue_counts(), summed over the report's four groups. Measured on
 # sample resumes against one job description (2026-12-23), these put each resume's Issues

@@ -65,13 +65,17 @@ def _open_report(analysis: Analysis) -> None:
 
 
 def _delete_ids(ids: Iterable[str]) -> int:
+    """Delete the signed-in user's analyses with these ids; other users' rows are untouched."""
+    user = get_session_user()
     id_list = [str(i) for i in ids if i]
-    if not id_list:
+    if not user or not id_list:
         return 0
     db = get_db()
     try:
         deleted = (
-            db.query(Analysis).filter(Analysis.id.in_(id_list)).delete(synchronize_session=False)
+            db.query(Analysis)
+            .filter(Analysis.id.in_(id_list), Analysis.user_id == user["id"])
+            .delete(synchronize_session=False)
         )
         db.commit()
         return int(deleted or 0)

@@ -1,4 +1,4 @@
-"""Static / informational page renderers (blog, policy, contact, how-it-works …)."""
+"""Informational page renderers (scoring, how-it-works, policies, contact …)."""
 
 import html
 
@@ -8,7 +8,6 @@ from src.config import support_email
 from src.cover_letter import render_cover_letter_page
 from src.email_utils import is_email_configured, send_acknowledgement_email, send_contact_email
 from src.ui.app_utils import _nav_link_attrs
-from src.ui.report import render_evaluation_toolkit
 
 
 def _render_info_page_header(title: str, subtitle: str = "") -> None:
@@ -22,65 +21,9 @@ def _render_info_page_header(title: str, subtitle: str = "") -> None:
 def render_static_page(page: str) -> None:
     """Render informational pages for navigation/footer sections."""
     page_key = str(page or "home")
-    analysis = (
-        st.session_state.get("analysis", {})
-        if isinstance(st.session_state.get("analysis"), dict)
-        else {}
-    )
-
-    if page_key == "career-blog":
-        _render_info_page_header(
-            "Career Blog",
-            "Practical career guidance for resume improvement, ATS strategy, and interview success.",
-        )
-        st.markdown("### Latest Topics")
-        st.markdown(
-            "1. **How to Quantify Resume Bullets**\n"
-            "Turn generic tasks into measurable impact statements with clear metrics.\n\n"
-            "2. **ATS Keyword Strategy Without Stuffing**\n"
-            "Match role language naturally while keeping your resume recruiter-friendly.\n\n"
-            "3. **Common Resume Rejections and Fixes**\n"
-            "Spot structural issues that cause early screening drop-offs."
-        )
-        st.markdown("### Weekly Practice")
-        st.markdown(
-            "- Rewrite 3 bullets with numbers\n"
-            "- Align top 10 role keywords from your target JD\n"
-            "- Review one resume section per day"
-        )
-        return
 
     if page_key == "cover-letter":
         render_cover_letter_page()
-        return
-
-    if page_key == "ats-insights":
-        _render_info_page_header(
-            "ATS Insights",
-            "Understand how ExcelCV measures recruiter and ATS readiness before final submission.",
-        )
-        c1, c2 = st.columns(2, gap="large")
-        with c1:
-            st.markdown("### What We Analyze")
-            st.markdown(
-                "- Text extraction (how much text could be read from the file)\n"
-                "- Quantifying Impact in bullet points\n"
-                "- Repetition of action verbs\n"
-                "- Formatting and punctuation consistency\n"
-                "- Section completeness and ATS essentials"
-            )
-        with c2:
-            st.markdown("### Score Interpretation")
-            st.markdown(
-                "- `80-100`: Strong ATS readiness\n"
-                "- `60-79`: Moderate, needs targeted improvements\n"
-                "- `0-59`: High risk for ATS/recruiter screening"
-            )
-        st.markdown("### Why It Matters")
-        st.write(
-            "Many resumes are rejected before a recruiter reads them. "
-            "This page explains how ATS-visible structure and measurable outcomes improve selection chances."
-        )
         return
 
     if page_key == "explainable-scoring":
@@ -102,8 +45,8 @@ def render_static_page(page: str) -> None:
         <div class="landing-clean-icon">1</div>
         <h4>Text extraction</h4>
         <p>Your PDF or DOCX is parsed and raw text is extracted. How much text comes
-           through, and whether standard section headings are present, set your ATS
-           Parse Rate.</p>
+           through, and whether standard section headings are present, set your Text
+           Extraction score. Text a reader can't see is left out.</p>
       </article>
       <article class="landing-clean-card">
         <div class="landing-clean-icon">2</div>
@@ -133,7 +76,7 @@ def render_static_page(page: str) -> None:
       <article class="landing-clean-card">
         <h4>Content Quality &nbsp;<span style="color:#2563eb;font-size:1.1rem;font-weight:800;">30%</span></h4>
         <p>Average of text extraction, quantifying impact, repetition, formatting &amp;
-           punctuation, and bullet length — all computed deterministically on your text.</p>
+           punctuation, and bullet consistency — all computed deterministically on your text.</p>
       </article>
       <article class="landing-clean-card">
         <h4>JD Alignment &nbsp;<span style="color:#2563eb;font-size:1.1rem;font-weight:800;">25%</span></h4>
@@ -211,94 +154,6 @@ def render_static_page(page: str) -> None:
 </div>
             """,
             unsafe_allow_html=True,
-        )
-        return
-
-    if page_key == "instant-report":
-        _render_info_page_header(
-            "Instant Report",
-            "Generate a complete resume-vs-job-description report with structured and actionable feedback.",
-        )
-        st.markdown("### What You Get")
-        st.markdown(
-            "- Overall match score\n"
-            "- Explainable weighted score breakdown\n"
-            "- Missing skills and keyword gaps\n"
-            "- Rewrite suggestions\n"
-            "- Downloadable PDF, Markdown and JSON reports"
-        )
-        if analysis:
-            st.success("A recent report is available in this session.")
-            if st.button("Open Latest Report", key="open_latest_report_btn", width="content"):
-                st.session_state["page"] = "report"
-                st.query_params["page"] = "report"
-                rid = st.session_state.get("report_snapshot_id") or st.query_params.get("rid")
-                if rid:
-                    st.query_params["rid"] = str(rid)
-                st.rerun()
-        else:
-            st.info(
-                "No report found in the current session. Upload a resume on the home page to generate one."
-            )
-        return
-
-    if page_key == "evaluation-toolkit":
-        _render_info_page_header(
-            "Evaluation Toolkit",
-            "Benchmark ExcelCV's computed score against human reviewer scores.",
-        )
-        st.markdown(
-            "It reports how far the computed score is from the human scores, as:\n"
-            "- Mean Absolute Error (MAE)\n"
-            "- Root Mean Square Error (RMSE)\n"
-            "- Pearson correlation"
-        )
-        if analysis:
-            resume_name = str(st.session_state.get("cv_name", "CV"))
-            render_evaluation_toolkit(analysis, resume_name)
-        else:
-            st.warning("Analyze at least one resume first to use the interactive toolkit.")
-        return
-
-    if page_key == "project-notes":
-        _render_info_page_header(
-            "Project Notes",
-            "Technical overview of architecture, scoring strategy, and implementation choices.",
-        )
-        st.markdown("### Architecture")
-        st.markdown(
-            "- `app.py`: routing, session orchestration, OAuth/cookie handling\n"
-            "- `src/ui/layout.py`: site header, footer, theme toggle\n"
-            "- `src/ui/upload.py`: upload page, compare mode, file handling UI\n"
-            "- `src/ui/report.py`: full report rendering, evaluation toolkit\n"
-            "- `src/ui/css_injection.py`: shared CSS/JS injection (header bar, top bar); "
-            "pages add their own styles\n"
-            "- `src/ui/analysis_runner.py`: CV analysis pipeline, multi-resume comparison, DB auto-save\n"
-            "- `src/ui/app_utils.py`: URL helpers, state helpers, report snapshot store\n"
-            "- `src/ui/static_pages.py`: informational pages (blog, privacy, contact, how-it-works)\n"
-            "- `src/ui/auth_page.py`: sign in, create account, forgot/reset password\n"
-            "- `src/services/analysis.py`: the analysis pipeline (computed scores, optional AI subscores)\n"
-            "- `src/llm.py`: the one Gemini client: structured output, bounded and metered calls\n"
-            "- `src/services/scoring.py`: deterministic ATS/content/tailoring scoring\n"
-            "- `src/auth_utils.py`: bcrypt login, revocable server-side sessions, throttling\n"
-            "- `src/rate_limit.py`: rate limits shared by every app process, kept in the database\n"
-            "- `src/database.py`: SQLAlchemy models; Alembic migrations in `migrations/`\n"
-            "- `src/email_utils.py`: SMTP password reset + contact form email"
-        )
-        st.markdown("### Engineering Decisions")
-        st.markdown(
-            "- Deterministic scoring: every score is computed in code, so it is explainable and repeatable\n"
-            "- Session-scoped analysis state for fast cross-page navigation\n"
-            "- Server-side sessions, bcrypt 12-round hashing and HMAC-signed OAuth state\n"
-            "- SQLite for one process, Postgres behind the load balancer; Alembic migrations\n"
-            "- Export support (`PDF`, `Markdown`, `JSON`) for demos and portfolio records"
-        )
-        st.markdown("### Suggested Next Iterations")
-        st.markdown(
-            "- Migrate to hosted PostgreSQL (e.g. Supabase) for Streamlit Cloud persistence\n"
-            "- Add persistent benchmark storage for evaluation toolkit\n"
-            "- Introduce role-specific scoring profiles\n"
-            "- Automated regression dashboards for scoring changes"
         )
         return
 
@@ -667,8 +522,8 @@ def render_static_page(page: str) -> None:
                     sent = st.form_submit_button("Send message", type="primary")
 
                 if sent:
-                    if not name.strip() or not email.strip() or not message.strip():
-                        st.error("Please fill in your name, email, and message.")
+                    if not all(v.strip() for v in (name, email, subject, message)):
+                        st.error("Please fill in your name, email, subject, and message.")
                     elif "@" not in email or "." not in email.split("@", 1)[-1]:
                         st.error("Enter a valid email address so we can reply to you.")
                     elif not inquiry:
@@ -678,7 +533,7 @@ def render_static_page(page: str) -> None:
                             name.strip(),
                             email.strip(),
                             inquiry,
-                            subject.strip() or "(no subject)",
+                            subject.strip(),
                             message.strip(),
                         )
                         if ok:

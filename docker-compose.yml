@@ -26,6 +26,9 @@ x-app: &app
     # without it every reload signs the user out. ENABLE_PERSISTENT_LOGIN=0 in .env
     # turns it off.
     ENABLE_PERSISTENT_LOGIN: ${ENABLE_PERSISTENT_LOGIN:-1}
+    # The address users open; password-reset emails link here. Set APP_URL in .env
+    # once the app has a real domain.
+    APP_URL: ${APP_URL:-http://localhost:8080}
   depends_on:
     migrate:
       condition: service_completed_successfully

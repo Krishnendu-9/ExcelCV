@@ -2008,8 +2008,8 @@ ExcelCV uses cookies and local storage only for the site to work:
 - **Request protection** — the application framework (Streamlit) sets a
   cookie that protects file uploads against cross-site request forgery.
 - **Theme preference** — your light/dark choice is stored in your browser's
-  localStorage (`excelcv_theme`) so the page renders correctly on your next
-  visit.
+  localStorage (`excelcv_theme` and `excelcv_theme_choice`) so the page opens in
+  that theme on your next visit.
 
 No tracking, analytics, or advertising cookies are set.
 

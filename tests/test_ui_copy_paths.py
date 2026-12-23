@@ -1,7 +1,7 @@
 """Repository paths named in the app's own copy must exist.
 
-The Project Notes page pointed readers at src/scoring.py long after the module moved to
-src/services/scoring.py, and nothing noticed: tests/test_project_guide.py checks the paths
+A Project Notes page (since removed) pointed readers at src/scoring.py long after the
+module moved to src/services/scoring.py, and nothing noticed: tests/test_project_guide.py checks the paths
 in docs/excelcv.md, but nothing checked the in-app pages. This scans every string literal
 in app.py and src/ (page copy, captions, docstrings) for repository paths and fails,
 naming the line, when one does not exist.
@@ -56,11 +56,9 @@ class UiCopyPathTests(unittest.TestCase):
             {"src/services/scoring.py", "app.py", "docs/SETUP.md", "src/ui/"},
         )
 
-    def test_scan_reaches_the_project_notes_page(self) -> None:
+    def test_scan_reaches_page_modules(self) -> None:
         # Keeps the scan from passing vacuously if string extraction ever breaks.
-        self.assertIn(
-            "src/ui/static_pages.py", " ".join(_named_paths().get("src/ui/report.py", []))
-        )
+        self.assertIn("src/ui/guides.py", " ".join(_named_paths().get("docs/guides/", [])))
 
     def test_every_named_path_exists(self) -> None:
         named = _named_paths()

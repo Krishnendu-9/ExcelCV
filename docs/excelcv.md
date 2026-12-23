@@ -82,12 +82,7 @@ in `src/ui/static_pages.py`.
 - `auth` → sign in / register / forgot password / reset.
 
 ### Informational pages (`src/ui/static_pages.py`)
-- `career-blog`
-- `ats-insights`
-- `instant-report`
-- `evaluation-toolkit`
-- `explainable-scoring`
-- `project-notes`
+- `explainable-scoring` (footer: "How Scoring Works")
 - `how-it-works`
 - `contact`
 - `resume-tips`, `cover-letter-guide`, `privacy-policy`, `terms-of-service`: the same module
@@ -125,8 +120,9 @@ guests a sign-in prompt in place of its form instead; see
 - Flow: size and archive checks → text extraction → every score computed in code
   (`analyze_cv()` in `src/services/analysis.py`) → one Gemini call for the three AI subscores,
   constrained by a JSON schema and validated with pydantic (untrusted CV and job-description
-  text is fenced by `src/prompt_fence.py`) → report page. If the AI call fails, the report
-  still renders and says why the AI assessment is unavailable.
+  text is fenced by `src/prompt_fence.py`) → report page. The AI subscores appear only in the
+  downloaded PDF and Markdown reports; if the AI call fails, those say why the AI assessment
+  is unavailable, and the report page is unchanged.
 - Limits: `charge_analysis()` caps analyses per user and per client; `charge_ai_call()` in
   `src/llm.py` caps API calls per user, per client and per day.
 - Auto-saved per user to the `analyses` table; reviewable from **My Analyses**.
@@ -148,7 +144,8 @@ Core files:
   - 8 sort options: Final Score high→low and low→high, JD Alignment / Text Extraction / Sections
     high→low, Issues low→high and high→low, Resume name A→Z. The rank column re-numbers on sort.
   - Two-column outer card: Comparison Results table (left) and Top Match card (right).
-  - Per-resume drill-down expanders with summary, suggestions, missing keywords, and an
+  - Per-resume drill-down expanders with metric tiles, hidden text, suggestions, missing
+    skills and keywords, and an
     **Open as full report** button that snapshots into the single-CV report flow.
   - CSV and ReportLab PDF export of the ranked results.
   - A ★ winner marker that stays on the true top match across re-sorts.

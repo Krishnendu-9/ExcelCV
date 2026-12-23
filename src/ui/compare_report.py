@@ -8,7 +8,7 @@ from typing import Any
 import streamlit as st
 import streamlit.components.v1 as components
 
-from src.services.scoring_constants import issue_tier
+from src.services.scoring_constants import issue_tier, score_tier
 from src.ui.app_utils import (
     _clear_comparison_run_artifacts,
     _nav_link_attrs,
@@ -199,10 +199,10 @@ def _build_top_match_card_html(best: dict[str, object]) -> str:
 def _render_resume_drilldowns(rows: list[dict[str, Any]]) -> None:
     """Expandable per-resume detail panel sourced from the stashed analysis dict.
 
-    The runner stores the full Gemini analysis under each row's ``_analysis``
-    key so we can show "why this score" without re-running the model. Falls
-    back to row metrics when no stashed analysis is present (e.g. results
-    produced by an older session before drill-down was added).
+    The runner stores each resume's computed analysis under its row's ``_analysis``
+    key so we can show "why this score" without re-running it. Falls back to row
+    metrics when no stashed analysis is present (e.g. results produced by an older
+    session before drill-down was added).
     """
     if not rows:
         return
@@ -235,10 +235,6 @@ def _render_resume_drilldowns(rows: list[dict[str, Any]]) -> None:
                     "It was left out of the scores: "
                     + "; ".join(f'"{snippet}"' for snippet in hidden_text[:5])
                 )
-
-            summary = str(analysis.get("summary", "")).strip()
-            if summary:
-                st.markdown(f"**Summary** — {html.escape(summary)}")
 
             missing_skills = analysis.get("missing_skills") or []
             if isinstance(missing_skills, list) and missing_skills:
@@ -337,11 +333,7 @@ def _render_empty_state(attempted: bool = False, error_count: int = 0) -> None:
 
 def _score_tier_class(score: int) -> str:
     """Return the CSS modifier class for a 0-100 score (matches single-report colors)."""
-    if score >= 80:
-        return "score-good"
-    if score >= 60:
-        return "score-medium"
-    return "score-low"
+    return f"score-{score_tier(score)}"
 
 
 def _issue_tier_class(issues: int) -> str:

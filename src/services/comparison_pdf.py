@@ -232,11 +232,6 @@ def generate_comparison_pdf(
                 )
             )
         if isinstance(analysis, dict):
-            summary = str(analysis.get("summary", "") or "").strip()
-            if summary:
-                if len(summary) > 600:
-                    summary = summary[:599].rstrip() + "…"
-                story.append(Paragraph(_esc(summary), styles["muted"]))
             missing = [
                 str(s).strip() for s in (analysis.get("missing_skills") or []) if str(s).strip()
             ]

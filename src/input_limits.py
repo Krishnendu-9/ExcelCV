@@ -43,7 +43,7 @@ def validate_job_description_length(job_desc: str) -> None:
     if len(job_desc or "") > _MAX_JD_INPUT_CHARS:
         raise ValueError(
             f"Job description is too large ({len(job_desc)} chars). "
-            f"Please keep it under {_MAX_JD_INPUT_CHARS} characters."
+            f"Please keep it to {_MAX_JD_INPUT_CHARS} characters or fewer."
         )
 
 
@@ -57,7 +57,7 @@ def validate_cv_length(cv_text: str) -> None:
     if len(cv_text or "") > _MAX_CV_INPUT_CHARS:
         raise ValueError(
             f"CV content is too large ({len(cv_text)} chars). "
-            f"Please keep it under {_MAX_CV_INPUT_CHARS} characters."
+            f"Please keep it to {_MAX_CV_INPUT_CHARS} characters or fewer."
         )
 
 

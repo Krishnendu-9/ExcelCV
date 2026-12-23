@@ -178,6 +178,7 @@ def _toggle_theme() -> None:
     """
     current_theme = st.session_state.get("theme", "light")
     st.session_state["theme"] = "dark" if current_theme == "light" else "light"
+    st.session_state.pop("theme_defaulted", None)  # now the user's choice, saved by app.py
 
 
 def render_theme_toggle(standalone: bool = True, key: str = "theme_toggle") -> None:
@@ -514,6 +515,7 @@ def render_site_footer() -> None:
         "resume_tips": _nav_link_attrs("resume-tips"),
         "cover_letter_guide": _nav_link_attrs("cover-letter-guide"),
         "how_it_works": _nav_link_attrs("how-it-works"),
+        "explainable_scoring": _nav_link_attrs("explainable-scoring"),
         "privacy_policy": _nav_link_attrs("privacy-policy"),
         "terms_of_service": _nav_link_attrs("terms-of-service"),
         "contact": _nav_link_attrs("contact"),
@@ -546,6 +548,7 @@ def render_site_footer() -> None:
                         <a {footer_links["resume_tips"]}>Resume Tips</a>
                         <a {footer_links["cover_letter_guide"]}>Cover Letter Guide</a>
                         <a {footer_links["how_it_works"]}>How It Works</a>
+                        <a {footer_links["explainable_scoring"]}>How Scoring Works</a>
                     </div>
                     <div class="site-footer-link-col">
                         <h4>About</h4>

@@ -1,6 +1,7 @@
 """Login / Register / Forgot-Password page for the Streamlit app."""
 
 import base64
+import logging
 import textwrap
 from pathlib import Path
 
@@ -14,16 +15,19 @@ from src.auth_utils import (
     clear_login_failures,
     create_password_reset_token,
     create_user,
+    email_problem,
     login_user,
     record_login_failure,
     record_password_reset_attempt,
     set_session_cookie,
     use_password_reset_token,
 )
+from src.config import app_url, support_email
 from src.email_utils import is_email_configured, send_password_reset_email
-from src.oauth_utils import GOOGLE_REDIRECT_URI as _APP_URL
 from src.oauth_utils import is_google_oauth_configured
 from src.ui.app_utils import APP_PAGES, _build_page_href
+
+logger = logging.getLogger(__name__)
 
 
 def _logo_data_uri() -> str:
@@ -45,9 +49,8 @@ def _redirect_after_login(user_dict: dict, redirect_to: str) -> None:
     ``user`` — appearing logged out. Instead we:
 
       1. Set ``session_state["user"]`` (so this rerun is authenticated).
-      2. Best-effort write the persistence cookie via a 0-height component;
-         when it works it survives tab close. When it doesn't, we still rely
-         on (1) for the current tab session.
+      2. Queue the persistence cookie; app.py writes it at the end of the next
+         run that completes, so this rerun cannot swallow it.
       3. Update query params + ``session_state["page"]`` and ``st.rerun``.
     """
     login_user(user_dict)
@@ -1120,8 +1123,8 @@ def _render_sign_in_register(col, t: dict) -> None:
                 if submitted_reg:
                     if not full_name or not reg_email or not reg_pass:
                         st.error("Please fill in all fields.")
-                    elif "@" not in reg_email or "." not in reg_email.split("@", 1)[-1]:
-                        st.error("Enter a valid email address (e.g. you@example.com).")
+                    elif email_problem(reg_email):
+                        st.error(email_problem(reg_email))
                     else:
                         user, err = create_user(full_name, reg_email, reg_pass)
                         if err:
@@ -1179,15 +1182,19 @@ def _render_forgot_password_form(col, t: dict) -> None:
                             f"Please wait {_format_wait_time(retry_after)} and try again."
                         )
                     elif not is_email_configured():
+                        # The setup hint goes to the log, not to visitors.
+                        logger.warning(
+                            "Password reset requested but SMTP_USER/SMTP_PASSWORD are not set."
+                        )
                         st.warning(
-                            "Email is not configured on this server. "
-                            "Set SMTP_USER and SMTP_PASSWORD in .env and restart the app."
+                            "Password reset by email isn't available right now. "
+                            f"Please contact {support_email()} for help."
                         )
                     else:
                         record_password_reset_attempt(normalized_email)
                         raw_token = create_password_reset_token(normalized_email)
                         if raw_token:
-                            send_password_reset_email(normalized_email, raw_token, _APP_URL)
+                            send_password_reset_email(normalized_email, raw_token, app_url())
                         # Always show the same message to prevent email enumeration
                         st.session_state["ui_toast"] = {
                             "message": "If this email is registered, reset mail has been sent.",

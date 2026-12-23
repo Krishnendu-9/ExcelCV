@@ -214,7 +214,7 @@ class Comparison(Base):
 
     ``rows`` stores the full ranked-row list (including each row's stashed
     ``_analysis`` dict) so the report page can be fully reconstructed from
-    just this record — no re-running the model, no losing drill-down detail.
+    just this record — no re-running the analysis, no losing drill-down detail.
     ``errors`` / ``warnings`` are also persisted so partial-failure context
     is preserved when the user revisits a saved comparison.
     """

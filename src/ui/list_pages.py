@@ -12,6 +12,8 @@ from typing import Callable, Iterable, Sequence
 
 import streamlit as st
 
+from src.services.scoring_constants import score_tier
+
 
 def _fmt_dt(dt: datetime | None) -> str:
     return dt.strftime("%b %d, %Y · %H:%M") if dt else "—"
@@ -23,12 +25,8 @@ def score_badge_html(score: float, suffix: str = "%") -> str:
         value = float(score or 0)
     except (TypeError, ValueError):
         value = 0.0
-    if value >= 75:
-        tier = "good"
-    elif value >= 50:
-        tier = "mid"
-    else:
-        tier = "low"
+    # Same bands as the report; the list-page stylesheet calls the middle one "mid".
+    tier = {"good": "good", "medium": "mid", "low": "low"}[score_tier(value)]
     label = f"{value:.0f}{suffix}"
     return (
         f'<span class="lp-score lp-score--{tier}"><span class="lp-score-dot"></span>{label}</span>'

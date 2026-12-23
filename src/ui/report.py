@@ -10,7 +10,7 @@ import streamlit.components.v1 as components
 
 from src.services.evaluation import build_evaluation_record, summarize_evaluation
 from src.services.reporting import build_report_md, build_report_pdf_bytes
-from src.services.scoring_constants import ATS_PARSE_RATE_THRESHOLDS
+from src.services.scoring_constants import ATS_PARSE_RATE_THRESHOLDS, score_tier
 from src.ui.app_utils import _clear_analysis_state, _save_report_snapshot
 from src.ui.common import (
     _markdown_inline_to_html,
@@ -26,19 +26,15 @@ def _build_sidebar_html(
     categories: list,
     score_breakdown: Dict[str, Any] | None = None,
     cv_name: str = "",
+    includes_bullets: bool = False,
 ) -> str:
     """Build the entire sidebar as one complete HTML string."""
     issues_cls = "clickable" if issues > 0 else ""
     issues_attr = 'data-section-id="suggestions"' if issues > 0 else ""
-    breakdown_html = _build_score_breakdown_html(score_breakdown or {})
+    breakdown_html = _build_score_breakdown_html(score_breakdown or {}, includes_bullets)
 
     score_int = int(score) if isinstance(score, (int, float)) else 0
-    if score_int >= 80:
-        ring_color = "#10b981"
-    elif score_int >= 60:
-        ring_color = "#f59e0b"
-    else:
-        ring_color = "#ef4444"
+    ring_color = {"good": "#10b981", "medium": "#f59e0b", "low": "#ef4444"}[score_tier(score_int)]
     issue_word = "issue" if issues == 1 else "issues"
     name_clean = (cv_name or "").strip()
     file_line = (
@@ -192,11 +188,23 @@ def _build_ats_parse_rate_html(ats_val: int) -> str:
             """
 
 
-def _build_score_breakdown_html(score_breakdown: Dict[str, Any]) -> str:
-    """Build the collapsible 'how this score is calculated' card shown in the sidebar."""
+def _build_score_breakdown_html(
+    score_breakdown: Dict[str, Any], includes_bullets: bool = False
+) -> str:
+    """Build the collapsible 'how this score is calculated' card shown in the sidebar.
+
+    *includes_bullets* says whether Bullets Consistency was part of the content average;
+    analyses saved before that metric existed average the other four only.
+    """
     final_score = int(score_breakdown.get("final_score", 0))
     mode = score_breakdown.get("mode", "jd_aligned")
     content_avg = int(score_breakdown.get("content_average", 0))
+    content_sources = (
+        "Text Extraction, Quantifying Impact, Repetition, Formatting &amp; Punctuation, "
+        "and Bullets Consistency"
+        if includes_bullets
+        else "Text Extraction, Quantifying Impact, Repetition, and Formatting &amp; Punctuation"
+    )
     components = score_breakdown.get("components", []) or []
 
     mode_text = (
@@ -213,7 +221,7 @@ def _build_score_breakdown_html(score_breakdown: Dict[str, Any]) -> str:
             <div class="section-body collapsed">
                 <p class="section-body-item text-description">
                     Your score is a weighted sum of deterministic components. Mode: {mode_text}.
-                    Content average is {content_avg}% from Text Extraction, Quantifying Impact, Repetition, and Formatting &amp; Punctuation.
+                    Content average is {content_avg}% from {content_sources}.
                 </p>
                 <div class="issue-card good-card" style="margin-top:10px;">
                     <div class="issue-heading">Weighted score breakdown</div>
@@ -1537,7 +1545,14 @@ def render_report_page(analysis: Dict[str, Any], name: str = "CV") -> None:
     sidebar, main = st.columns([1, 1.6], gap="large")
 
     with sidebar:
-        sidebar_html = _build_sidebar_html(score, issues, categories, score_breakdown, name)
+        sidebar_html = _build_sidebar_html(
+            score,
+            issues,
+            categories,
+            score_breakdown,
+            name,
+            includes_bullets=bullets_consistency.get("score") is not None,
+        )
         st.markdown(sidebar_html, unsafe_allow_html=True)
         components.html(_build_sidebar_js(), height=0)
 

@@ -61,7 +61,8 @@ The resumes and the CV in these recordings are made up.
 - Ranked table with inline meter bars: final score, JD alignment, text extraction, sections, issues
 - Eight sort options that renumber the rank column and carry through to CSV and PDF exports
 - Top match card with an identity-based winner pill that tracks the true top match across sorts
-- Per-resume drill-down with summary, suggestions, missing keywords, and a jump to the full report
+- Per-resume drill-down with metric tiles, any hidden text found, missing skills, suggestions,
+  missing keywords, and a jump to the full report
 - CSV and ReportLab PDF export of the shortlist
 - Uses the computed scores only, so a comparison costs no AI quota; if the analysis rate
   limit is reached part-way, the remaining files are marked `skipped (rate limit)`
@@ -125,9 +126,10 @@ Written for a public deployment. What an attacker can and can't do:
 | Clickjacking, XSS reach, info leaks | CSP, `X-Frame-Options`, `nosniff`, `Referrer-Policy`, HSTS behind TLS; tracebacks go to the log, never to the browser; the one CDN script is pinned with Subresource Integrity |
 | Container escape impact | App containers run as a non-root user with a read-only filesystem, no Linux capabilities and memory/CPU limits |
 
-What is not defended is listed in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md). The main
-one: white or tiny hidden text in a PDF is scored like visible text, so keyword stuffing can
-raise JD alignment and the comparison ranking.
+What is not defended is listed in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md): a replica
+restart drops the browser sessions it held, sign-in checks for AI features live in the UI
+layer, Pillow is held below 13, and the hidden-text check does not judge colour over images
+or look inside PDF form objects and DOCX text boxes.
 
 ## Architecture
 
@@ -313,11 +315,11 @@ rate_limit_counters every rate limit, and one-time OAuth state
 |---|---|
 | App refuses to start, complaining about `SESSION_SECRET` | Generate one as shown above. Placeholder and short values are rejected on purpose. |
 | Resume builder PDF download fails | Run `python -m playwright install chromium`. |
-| `Missing GOOGLE_API_KEY` | Add it to `.env`. |
 | DOCX contained no extractable text | The file holds image-based text. Open it in Word and check the text is selectable. |
 | Google OAuth not working | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REDIRECT_URI` must match the Google Cloud Console configuration exactly. |
 | Google sign-in reports a missing cookie | Click Continue with Google again. If it repeats, the browser is blocking cookies for this site. |
-| Reports say "AI assessment unavailable" | The computed scores are complete; the message says why the AI call failed (no key, the app's limit, Google's quota). |
+| Downloaded reports say "AI assessment unavailable" | The computed scores are complete; the message says why the AI call failed (no key, the app's limit, Google's quota). Without `GOOGLE_API_KEY`, Analyze and Compare still work; only the cover letter and the AI subscores need it. |
+| Password-reset email link opens the wrong address | Set `APP_URL` to the address users open (Docker sets `http://localhost:8080`). |
 | Comparison marks files `skipped (rate limit)` | The analysis rate limit was reached; retry those files in a minute. |
 
 ## Reference documentation

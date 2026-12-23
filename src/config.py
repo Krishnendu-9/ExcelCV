@@ -72,6 +72,17 @@ def support_email() -> str:
     return (os.environ.get("SUPPORT_EMAIL") or "").strip() or DEFAULT_SUPPORT_EMAIL
 
 
+def app_url() -> str:
+    """The address users open the app at (APP_URL), used for links in emails.
+
+    Falls back to GOOGLE_REDIRECT_URI, which is the same address when Google sign-in is
+    set up, and then to the local Streamlit address.
+    """
+    url = (os.environ.get("APP_URL") or "").strip()
+    url = url or (os.environ.get("GOOGLE_REDIRECT_URI") or "").strip()
+    return (url or "http://localhost:8501").rstrip("/")
+
+
 def get_api_key() -> Optional[str]:
     """Return Gemini API key from environment, if available."""
     return os.getenv("GOOGLE_API_KEY")

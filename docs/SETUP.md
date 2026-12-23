@@ -2,7 +2,7 @@
 
 ExcelCV is a Streamlit application: an AI-powered CV reviewer + multi-resume comparator + resume builder + cover-letter generator, backed by SQLite on one machine or Postgres behind a load balancer.
 
-> **Deploying anywhere other than your own machine? Read [KNOWN_ISSUES.md](KNOWN_ISSUES.md) first.** It records what is still open (hidden text in resumes, a builder edit lost on navigation, sessions lost when a replica restarts) and how the earlier abuse problems (spoofable client addresses, account lock-out, uncounted AI calls, unlimited sign-ups) were fixed. To run the load-balanced stack, see [§9](#9-running-the-load-balanced-stack-docker).
+> **Deploying anywhere other than your own machine? Read [KNOWN_ISSUES.md](KNOWN_ISSUES.md) first.** It records what is still open (sessions lost when a replica restarts, sign-in checks that live in the UI layer, Pillow held below 13, hidden-text cases the detector does not judge) and how the earlier problems (hidden-text keyword stuffing, a builder edit lost on navigation) and abuse problems (spoofable client addresses, account lock-out, uncounted AI calls, unlimited sign-ups) were fixed. To run the load-balanced stack, see [§9](#9-running-the-load-balanced-stack-docker).
 
 ---
 
@@ -71,7 +71,7 @@ cp .env.example .env
 
 | Variable | Purpose |
 |---|---|
-| `GOOGLE_API_KEY` | Gemini API key. Without it, the Analyze CV / Compare Resumes / Cover Letter features won't work. |
+| `GOOGLE_API_KEY` | Gemini API key. Without it the Cover Letter generator doesn't work and downloaded reports mark the AI subscores unavailable; Analyze CV and Compare Resumes still compute every score. |
 | `SESSION_SECRET` | Signs session cookies and Google OAuth state. **The app refuses to start without it.** It must be at least 32 characters and must not be a published placeholder: the value in `.env.example`, `changeme`, `change-this` and similar are all rejected. Generate one with `python -c "import secrets; print(secrets.token_hex(32))"`. |
 
 `.env.example` is documentation only; the app never reads it. Copying it unchanged leaves `SESSION_SECRET` at its placeholder, which is rejected on purpose.
@@ -160,9 +160,10 @@ Skip if you don't need the "Forgot password?" flow.
 | `SMTP_PASSWORD` | SMTP password. For Gmail, use an **[App Password](https://myaccount.google.com/apppasswords)**, not your account password. | *(empty)* |
 | `SMTP_FROM` | "From" address. Falls back to `SMTP_USER` if blank. | *(empty)* |
 | `SMTP_ENCRYPTION` | `tls`, `ssl`, or empty for plain. | `tls` |
+| `APP_URL` | The address users open the app at; password-reset links point here. Set it to the real domain when deployed. | `GOOGLE_REDIRECT_URI`, else `http://localhost:8501`; `http://localhost:8080` under docker compose |
 | `SUPPORT_EMAIL` | The support inbox. Users see it in the Support dialog and page, the privacy policy and the terms; contact and feedback messages are delivered to it, and replies to acknowledgement emails go to it. | `excelcv.support@gmail.com` |
 
-If `SMTP_USER` is empty, the reset-password flow silently no-ops (the UI still says "if that email is registered, a link has been sent" so users don't learn which addresses exist).
+If `SMTP_USER` or `SMTP_PASSWORD` is empty, "Forgot password?" tells the user that reset by email isn't available and to contact the support address; the reason goes to the server log, not the page. With email configured, the page always says "if that email is registered, a link has been sent", so users don't learn which addresses exist.
 
 ---
 
@@ -299,13 +300,20 @@ py -3 -m pip install -r requirements-dev.txt
 py -3 -m pytest                       # every test, against a throwaway database
 py -3 -m pytest --cov --cov-report=term-missing
 ruff check app.py src tests
+ruff format --check .
 mypy app.py src
-pip-audit
+pip-audit --strict --desc on $(python scripts/pip_audit_ignores.py .github/pip-audit-ignore.txt)
 ```
+
+The `pip-audit` line is what CI runs: `--strict` fails on any advisory, and the script turns
+the dated exceptions in `.github/pip-audit-ignore.txt` into `--ignore-vuln` arguments (in
+PowerShell, `pip-audit --strict --desc on @(python scripts/pip_audit_ignores.py .github/pip-audit-ignore.txt -split ' ')`).
 
 `tests/conftest.py` points `DATABASE_URL` at a temporary directory and blanks
 `GOOGLE_API_KEY` before anything is imported, so the suite never touches `data/excelcv.db`
-or calls Gemini. CI runs all of the above plus a Docker build.
+or calls Gemini. CI runs all of the above, `alembic upgrade head` and `alembic check` on a
+fresh database, `haproxy -c` on the load-balancer config, `docker compose config`, and a
+Docker build.
 
 Streamlit's AppTest drives the pages in-process but runs no CSS or JavaScript, so it
 cannot see layout. For that there is a browser check, run by hand against a running app

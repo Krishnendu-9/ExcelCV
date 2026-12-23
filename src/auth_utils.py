@@ -540,6 +540,27 @@ def verify_password(plain: str, hashed: str) -> bool:
         return False
 
 
+MAX_EMAIL_LENGTH = 254
+INVALID_EMAIL_MESSAGE = "Enter a valid email address (e.g. you@example.com)."
+
+
+def email_problem(email: str) -> Optional[str]:
+    """Return why *email* is not acceptable, or None.
+
+    A light shape check (something@domain.tld, no spaces); sign-up does not verify that
+    the address receives mail.
+    """
+    cleaned = _normalized_email(email)
+    local, _, domain = cleaned.partition("@")
+    if not local or "." not in domain or any(ch.isspace() for ch in cleaned):
+        return INVALID_EMAIL_MESSAGE
+    if domain.startswith(".") or domain.endswith(".") or "@" in domain:
+        return INVALID_EMAIL_MESSAGE
+    if len(cleaned) > MAX_EMAIL_LENGTH:
+        return f"Email must be at most {MAX_EMAIL_LENGTH} characters."
+    return None
+
+
 def password_problem(password: str) -> Optional[str]:
     """Return why *password* is not acceptable, or None."""
     if len(password) < MIN_PASSWORD_LENGTH:
@@ -551,7 +572,7 @@ def password_problem(password: str) -> Optional[str]:
 
 def create_user(full_name: str, email: str, password: str) -> tuple[Optional[dict], Optional[str]]:
     """Register a new user. Returns (user_dict, None) or (None, error_message)."""
-    problem = password_problem(password)
+    problem = email_problem(email) or password_problem(password)
     if problem:
         return None, problem
     allowed, retry_after = check_signup_allowed()
@@ -598,12 +619,31 @@ def login_user(user_dict: dict) -> None:
     st.session_state["user"] = user_dict
 
 
+_SESSION_COOKIE_STATE_KEY = "_session_cookie_header"
+
+
 def set_session_cookie(user_dict: dict) -> None:
-    """Persist session auth as a browser cookie from both iframe and parent window contexts."""
+    """Create a remember-me token and queue its cookie for write_session_cookie().
+
+    Not written here: callers sign in and then st.rerun() at once, and a component
+    rendered in a run that reruns may never reach the browser, so the cookie was
+    sometimes lost and the next reload signed the user out.
+    """
     if not _persistent_login_enabled():
         return
     token = create_session_token(user_dict)
-    _write_browser_cookie(build_session_cookie_header(token, _SESSION_SECONDS))
+    st.session_state[_SESSION_COOKIE_STATE_KEY] = build_session_cookie_header(
+        token, _SESSION_SECONDS
+    )
+
+
+def write_session_cookie() -> None:
+    """Write the signed-in user's remember-me cookie; app.py calls this at the end of
+    every run that completes. The content only changes when the token does, so
+    Streamlit keeps the same element and the script is not run again on every rerun."""
+    cookie = st.session_state.get(_SESSION_COOKIE_STATE_KEY)
+    if cookie and st.session_state.get("user"):
+        _write_browser_cookie(cookie)
 
 
 def logout_user() -> None:
@@ -614,6 +654,7 @@ def logout_user() -> None:
     """
     for key in [
         "user",
+        _SESSION_COOKIE_STATE_KEY,
         "cv_builder_data",
         "analysis",
         "cv_text",

@@ -10,6 +10,7 @@ from sqlalchemy import or_
 from src.auth_utils import (
     GOOGLE_ONLY_PASSWORD,
     bump_session_version,
+    email_problem,
     email_rate_limit_keys,
     get_session_user,
     hash_password,
@@ -66,6 +67,9 @@ def _change_email(user_id: str, current_password: str, new_email: str) -> tuple[
             return False, "Google-only accounts cannot change email here."
         if not verify_password(current_password, user.hashed_password):
             return False, "Current password is incorrect."
+        problem = email_problem(new_email)
+        if problem:
+            return False, problem
         cleaned = new_email.lower().strip()
         if db.query(User).filter(User.email == cleaned).first():
             return False, "This email is already in use."
@@ -746,6 +750,7 @@ def render_settings_page() -> None:
             )
             if chosen != current_theme:
                 st.session_state["theme"] = chosen
+                st.session_state.pop("theme_defaulted", None)
                 st.rerun()
 
         # ─── Login card ───────────────────────────────────────────────────────
@@ -779,9 +784,12 @@ def render_settings_page() -> None:
                             "Disconnect Google", key="settings_disconnect_google", width="stretch"
                         ):
                             ok, msg = _disconnect_google(user_id)
-                            (st.success if ok else st.error)(msg)
                             if ok:
+                                # A toast survives the rerun; st.success would not.
+                                st.session_state["ui_toast"] = {"message": msg, "icon": "✅"}
                                 st.rerun()
+                            else:
+                                st.error(msg)
                 else:
                     st.caption(
                         "Set a password below before disconnecting Google — otherwise you'll be locked out."
@@ -839,7 +847,7 @@ def render_settings_page() -> None:
                                 if ok:
                                     st.session_state["user"]["email"] = new_email.lower().strip()
                                     st.session_state.pop("settings_panel", None)
-                                    st.success(msg)
+                                    st.session_state["ui_toast"] = {"message": msg, "icon": "✅"}
                                     st.rerun()
                                 else:
                                     st.error(msg)
@@ -885,7 +893,10 @@ def render_settings_page() -> None:
                                     ok, msg = _change_password(user_id, cur_pass, new_pass)
                                     if ok:
                                         st.session_state.pop("settings_panel", None)
-                                        st.success(msg)
+                                        st.session_state["ui_toast"] = {
+                                            "message": msg,
+                                            "icon": "✅",
+                                        }
                                         st.rerun()
                                     else:
                                         st.error(msg)

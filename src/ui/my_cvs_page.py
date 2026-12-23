@@ -140,10 +140,16 @@ def render_my_cvs_page() -> None:
 
                 if st.session_state.get(f"confirm_delete_cv_{cv.id}"):
 
-                    def _delete_cv(target_id=cv.id, target_title=str(cv.title)):
+                    def _delete_cv(
+                        target_id=cv.id, target_title=str(cv.title), owner_id=user["id"]
+                    ):
                         db2 = get_db()
                         try:
-                            rec = db2.query(CV).filter(CV.id == target_id).first()
+                            rec = (
+                                db2.query(CV)
+                                .filter(CV.id == target_id, CV.user_id == owner_id)
+                                .first()
+                            )
                             if rec:
                                 db2.delete(rec)
                                 db2.commit()

@@ -5,7 +5,7 @@ Common UI helper functions shared across upload/report rendering.
 import re
 from typing import Any, Dict
 
-from src.services.scoring_constants import ATS_PARSE_RATE_THRESHOLDS
+from src.services.scoring_constants import ATS_PARSE_RATE_THRESHOLDS, score_tier
 
 
 def _markdown_inline_to_html(text: str) -> str:
@@ -27,11 +27,7 @@ def get_score_color_class(score) -> str:
         score = int(score)
     except (TypeError, ValueError):
         return "score-low"
-    if score >= 80:
-        return "score-good"
-    if score >= 60:
-        return "score-medium"
-    return "score-low"
+    return f"score-{score_tier(score)}"
 
 
 def _as_dict(value: Any) -> Dict[str, Any]:

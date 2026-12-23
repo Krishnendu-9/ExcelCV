@@ -24,6 +24,7 @@ from src.auth_utils import (
     revoke_session_cookie,
     set_session_cookie,
     take_oauth_nonce,
+    write_session_cookie,
 )
 from src.database import init_db
 from src.ui.app_utils import (
@@ -174,6 +175,10 @@ def _inject_theme_persistence(theme: str) -> None:
         not a stale value baked at render time.
     """
     safe_theme = "dark" if theme == "dark" else "light"
+    # Until the user picks a theme in this session, the theme is only the default, so it
+    # is not saved as their choice; if a saved choice differs, the script presses the
+    # header's theme toggle once, which restores it in this session without a reload.
+    defaulted = "true" if st.session_state.get("theme_defaulted") else "false"
     # Per-render nonce forces Streamlit to treat each call as a fresh iframe
     # (otherwise identical content across reruns would reuse the same iframe
     # and the script would never re-execute). Cheap insurance even though the
@@ -185,6 +190,24 @@ def _inject_theme_persistence(theme: str) -> None:
 (function() {{
     var w = window.parent && window.parent !== window ? window.parent : window;
     var doc = w.document;
+    if ({defaulted} && !w._ecvThemeRestored) {{
+        var savedChoice = w.localStorage.getItem('excelcv_theme_choice');
+        if ((savedChoice === 'dark' || savedChoice === 'light') && savedChoice !== '{safe_theme}') {{
+            // The sign-in page has no header toggle; the first page with one restores it.
+            var tries = 0;
+            var restore = setInterval(function() {{
+                var toggle = doc.querySelector('.st-key-theme_toggle_header button');
+                if (toggle && !w._ecvThemeRestored) {{
+                    w._ecvThemeRestored = true;
+                    toggle.click();
+                }}
+                if (w._ecvThemeRestored || ++tries > 40) clearInterval(restore);
+            }}, 100);
+        }}
+    }}
+    if (!{defaulted}) {{
+        w.localStorage.setItem('excelcv_theme_choice', '{safe_theme}');
+    }}
     w.localStorage.setItem('excelcv_theme', '{safe_theme}');
 
     function _shellTargets() {{
@@ -782,12 +805,18 @@ def _prepare_run() -> str | None:
             "icon": "🔒",
         }
 
-    _handle_oauth_callback()
-    _handle_reset_token()
-
     if "theme" not in st.session_state:
         raw_theme = st.query_params.get("_t") or st.query_params.get("theme")
-        st.session_state["theme"] = raw_theme if raw_theme in ("light", "dark") else "light"
+        if raw_theme in ("light", "dark"):
+            st.session_state["theme"] = raw_theme
+        else:
+            # No theme in the URL: start light, and let the browser restore a saved
+            # choice (see _inject_theme_persistence).
+            st.session_state["theme"] = "light"
+            st.session_state["theme_defaulted"] = True
+
+    _handle_oauth_callback()
+    _handle_reset_token()
 
     _show_queued_toast()
     if "page" not in st.session_state:
@@ -994,6 +1023,7 @@ def main() -> None:
         _render_page(current_page)
 
     _inject_theme_persistence(st.session_state["theme"])
+    write_session_cookie()
     # Layout-critical CSS (inject_base_css, inject_compact_header_css,
     # inject_file_uploader_spacing_css) is now injected BEFORE render_top_nav
     # to eliminate FOUC during cross-page navigation. The injections below are

@@ -34,7 +34,7 @@ Route keys:
 
 - `compare-cv`      — form page (currently anchored inside the main upload page)
 - `compare-report`  — dedicated ranked results page (protected)
-- `my-comparisons`  — saved comparisons list (protected; reached via user dropdown)
+- `my-comparisons`  — saved comparisons list (protected; in the top nav)
 
 ---
 
@@ -44,7 +44,7 @@ Route keys:
 
 - `app.py` treats `compare-report` and `my-comparisons` as protected pages.
 - `compare-cv` redirects to the upload page anchored at the compare section.
-- `my-comparisons` is reached from the user dropdown ("My Comparisons"), not the main nav, to avoid crowding the navbar.
+- `my-comparisons` is in the top nav ("My Comparisons"), next to My CVs and My Analyses; the user dropdown holds Give Feedback, Support, Settings and Logout.
 - If unauthenticated, user is routed to auth and returned after login.
 
 ### Navbar integration
@@ -250,7 +250,7 @@ All result rendering lives on the dedicated `compare-report` page (`src/ui/compa
      - Top missing skills chips
 4. **Per-resume drill-down expanders** (full-width below the primary section) — each row gets one, in current sort order. Each contains:
    - Per-metric tiles (JD Alignment, Text Extraction, Sections, Issues)
-   - Summary text (from the stashed `_analysis` dict)
+   - A hidden-text warning, when the file had text a reader cannot see
    - Top missing skills chips
    - Suggestions list (top 6)
    - Missing keywords (top 12)
@@ -275,7 +275,7 @@ Per-cell behavior:
 
 ### CSV export
 
-`_comparison_rows_to_csv` uses `extrasaction="ignore"` so the hidden `_analysis` key never leaks into the CSV. Column order is stable (`Rank · Resume · Final Score · JD Alignment · ATS Parse · Sections · Issues · Top Missing Skills`). The export reflects the **current sort**, not the original ranking.
+`_comparison_rows_to_csv` uses `extrasaction="ignore"` so the hidden `_analysis` key never leaks into the CSV. Column order is stable (`Rank · Resume · Final Score · JD Alignment · Text Extraction · Sections · Issues · Top Missing Skills · Hidden Text`); the Text Extraction column keeps its old `ATS Parse` row key, and `column_label()` gives it its current name in the header. The export reflects the **current sort**, not the original ranking.
 
 ### PDF export
 
@@ -284,7 +284,7 @@ Per-cell behavior:
 - Title + meta strip (resumes compared, top match, top score, average, generation timestamp)
 - JD block (truncated to 1200 chars for layout — full JD lives in DB / session)
 - Ranked table — same color-coded tiers as the HTML version, winner row tinted with a green left border, header repeated on page break
-- Per-resume summary blocks (rank · name · score → summary text + top missing skills + top 4 suggestions)
+- Per-resume blocks (rank · name · score → hidden text if any + top missing skills + top 4 suggestions)
 - Optional Notes appendix when `errors` / `warnings` are present
 
 `_build_comparison_pdf_bytes` is wrapped with `@st.cache_data(max_entries=20)` so re-runs (sort changes, expander toggles) reuse the same bytes unless the args actually change.
@@ -408,7 +408,7 @@ Functional:
 - ★ winner pill stays glued to the **true** top match across every sort option (e.g. sorting Final low → high still shows the ★ next to the highest-scoring resume, even if it's no longer at row 1).
 - CSV download contains the same rows and column order as the spec (no `_analysis` column leakage).
 - PDF download produces a valid file with color-coded scores, winner-row tint, JD block, and per-resume summaries.
-- Drill-down expanders render summary, suggestions, and missing keywords from the stored analysis dict.
+- Drill-down expanders render metric tiles, hidden text, missing skills, suggestions, and missing keywords from the stored analysis dict.
 - **"Open as full report →"** from each drill-down navigates to the single-CV report page with the correct analysis loaded.
 
 Navigation / scroll:
@@ -419,7 +419,7 @@ Navigation / scroll:
 
 Persistence (my-comparisons):
 
-- Running a comparison while signed in auto-saves a record visible on **My Comparisons** (reachable from the user dropdown).
+- Running a comparison while signed in auto-saves a record visible on **My Comparisons** (in the top nav).
 - Clicking **View Comparison** re-hydrates `comparison_results` + JD + warnings and renders the report page exactly as it looked after the original run.
 - **Delete** removes the row from the `comparisons` table and refreshes the list.
 - Logout → log back in: saved comparisons are still listed (per-user persistence survives logout).
@@ -448,7 +448,7 @@ Quota:
 
 Shipped:
 
-- ✅ Persisted comparisons per user — new `comparisons` table in [src/database.py](../src/database.py), autosave hook in [src/ui/upload.py](../src/ui/upload.py) → `_autosave_comparison`, dedicated `my-comparisons` page at [src/ui/my_comparisons_page.py](../src/ui/my_comparisons_page.py), reachable from the user dropdown.
+- ✅ Persisted comparisons per user — new `comparisons` table in [src/database.py](../src/database.py), autosave hook in [src/ui/upload.py](../src/ui/upload.py) → `_autosave_comparison`, dedicated `my-comparisons` page at [src/ui/my_comparisons_page.py](../src/ui/my_comparisons_page.py), in the top nav.
 - ✅ "Open as full report" from each drill-down — uses `_save_report_snapshot_from_data` so any compared resume can be inspected via the full single-CV report flow without re-uploading.
 - ✅ Sort selector above the table — re-orders rows + re-numbers ranks + flows through to drill-downs and CSV/PDF exports.
 - ✅ PDF export — [src/services/comparison_pdf.py](../src/services/comparison_pdf.py) (ReportLab) produces a shareable shortlist artifact with color-coded scores, winner-row highlight, and per-resume summaries.

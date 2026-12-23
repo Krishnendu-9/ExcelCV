@@ -61,7 +61,7 @@ def validate_text_field_lengths(
         if length > cap:
             raise ValueError(
                 f"{label} is too long ({length} characters). "
-                f"Please keep it under {cap} characters."
+                f"Please keep it to {cap} characters or fewer."
             )
 
 

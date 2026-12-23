@@ -10,6 +10,26 @@ from src import database
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
+class EngineUrlTests(unittest.TestCase):
+    def test_a_rendered_url_reopens_the_same_file(self) -> None:
+        """Tests restore the engine from engine.url rendered back to a string, and SQLAlchemy
+        2.1 percent-encodes a Windows path when it renders one. The file must still be
+        found at its real path, not in a new folder named after the encoded path."""
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "nested" / "roundtrip.db"
+            first = database.create_engine_for_url(f"sqlite:///{target}")
+            rendered = first.url.render_as_string(hide_password=False)
+            first.dispose()
+            again = database.create_engine_for_url(rendered)
+            try:
+                with again.connect() as conn:
+                    conn.exec_driver_sql("CREATE TABLE t (x INTEGER)")
+            finally:
+                again.dispose()
+            self.assertTrue(target.exists())
+            self.assertEqual(Path(again.url.database).resolve(), target.resolve())
+
+
 class SqlitePragmaTests(unittest.TestCase):
     def test_fresh_connection_gets_wal_busy_timeout_and_foreign_keys(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

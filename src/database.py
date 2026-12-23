@@ -33,6 +33,7 @@ from sqlalchemy import (
     inspect,
     text,
 )
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from src import config as _app_config  # noqa: F401  Loads .env before DATABASE_URL is read.
@@ -81,8 +82,11 @@ def database_url() -> str:
 
 def create_engine_for_url(url: str) -> Engine:
     """Create an engine for *url*: SQLite with the pragmas above, anything else pooled."""
-    if url.startswith("sqlite:///"):
-        path = url[len("sqlite:///") :]
+    parsed = make_url(url)
+    if parsed.get_backend_name() == "sqlite":
+        # Parsed, not sliced out of the string: SQLAlchemy 2.1 percent-encodes a Windows
+        # path ("C:\\" becomes "C%3A%5C") when it renders a URL back to a string.
+        path = parsed.database or ""
         if path and path != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         return create_sqlite_engine(path)

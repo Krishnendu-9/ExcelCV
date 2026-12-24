@@ -147,7 +147,7 @@ The Content category evaluates the quality and readability of resume content. It
 - The model's `ats_essentials_metrics` value is discarded.
 - **Hidden text:** before any scoring, extraction (`extract_cv` in `src/pdf_utils.py`, using `src/hidden_text.py`) drops text a reader cannot see: white or near-background colour, under 3 points, invisible render mode, zero opacity, off the page, or a DOCX run marked hidden. The snippets are stored as the analysis's `hidden_text` list and shown as the **Hidden Text** check in ATS Essentials, which counts as one issue when anything was found. Hidden text changes no score directly; it simply is not part of the text that is scored.
 
-**Why It Matters**: ATS systems rely on standard formatting and structure to parse resumes. Non-standard formats often result in parsing failures and automatic rejection.
+**Why It Matters**: ATS systems rely on standard formatting and structure to parse resumes, and a non-standard layout can come out of a parser garbled or incomplete.
 
 ---
 
@@ -188,7 +188,7 @@ The Content category evaluates the quality and readability of resume content. It
 
 - The model's `tailoring_metrics` value is discarded. The score feeds the **JD Alignment** component of `calculate_final_score_breakdown`.
 
-**Why It Matters**: Tailored resumes significantly increase chances of passing ATS screening and impressing hiring managers. Generic resumes are often rejected in favor of tailored applications.
+**Why It Matters**: A resume that uses the job description's own terms is easier for a keyword filter and a recruiter to match to the role.
 
 ---
 
@@ -223,6 +223,12 @@ Tailoring has no category; its score appears only as the JD Alignment component 
 | Sections | 0.15 | 0.25 |
 | ATS Essentials | 0.15 | 0.25 |
 | Contact Completeness | 0.15 | 0.15 |
+
+**These weights are design choices.** They were set by hand, are not learned from data,
+and have never been checked against hiring outcomes or recruiters' decisions. The score is
+repeatable and every point is traceable to a rule, but a higher score is not evidence that
+a resume does better with employers. The evaluation toolkit (README, "Evaluation toolkit")
+compares the score with a human reviewer's; no such comparison has been published.
 
 Every page that runs an analysis (single analysis and comparison) rejects a blank job
 description before scoring, so the app always uses the first column. The second is

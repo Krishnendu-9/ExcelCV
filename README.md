@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <b>Scores a resume against a job description with explainable ATS metrics,<br>
+  <b>Scores a resume against a job description with explainable, rule-based metrics,<br>
   ranks multiple candidates side by side, and generates tailored cover letters.</b>
 </p>
 
@@ -29,6 +29,8 @@ description, and includes a resume builder with live preview and PDF export.
 
 It runs as one process on a laptop, or as three replicas behind an HAProxy load balancer
 with Postgres, with every limit and session shared through the database.
+
+ExcelCV began as a college group project.
 
 ## Demo
 
@@ -97,6 +99,19 @@ resume you analyse, and it computes the MAE, RMSE and Pearson correlation betwee
 scores and ExcelCV's computed score (never Gemini's). No dataset or result ships with the
 project. Records last for the current session; they can be downloaded as JSON but not
 loaded back in.
+
+### How far to trust the score
+
+The score is explainable, not validated. Its five components and their weights
+([docs/METRICS_DOCUMENTATION.md](docs/METRICS_DOCUMENTATION.md#final-score-your-score-0-100)) are design
+choices, fixed in code rather than learned, and they have never been checked against hiring
+outcomes or recruiters' decisions. Applicant tracking systems don't publish how they rank,
+so ATS Essentials checks what such systems are known to need (standard section headings,
+text that can be extracted, a sensible file format, contact details) and not how any one
+of them scores. What the score does guarantee: the same resume and job description always
+give the same number, and every point traces to the rule that produced it. The evaluation
+toolkit above is how it could be checked against human reviewers; no such study has been
+done.
 
 ### Accounts
 
@@ -244,8 +259,8 @@ fencing, upload limits, scoring, the analysis and comparison runners, the cover-
 pipeline, the exports, and the documentation itself: docs that name a function, file or
 setting fail the build when it no longer exists.
 
-CI runs ruff, mypy, a pip-audit dependency audit that fails on any advisory, the suite with
-coverage, an Alembic check that the migrations match the models, an HAProxy config check
+CI runs ruff, mypy on every module, a pip-audit dependency audit that fails on any advisory,
+the suite with coverage (failing below 74%, pages included), an Alembic check that the migrations match the models, an HAProxy config check
 and a Docker build on every push and pull request.
 
 ## Project structure
@@ -266,7 +281,7 @@ excelcv/
 │   ├── pdf_utils.py            # PDF and DOCX text extraction with upload checks
 │   ├── email_utils.py          # SMTP password-reset email
 │   ├── cover_letter/           # Prompt, pipeline, validation, DOCX export
-│   ├── services/               # Analysis, scoring, evaluation, report and PDF generation
+│   ├── services/               # Analysis, scoring, reports, PDFs, saved records, accounts
 │   ├── ui/                     # Streamlit pages, layout, theming, resume builder
 │   └── assets/                 # Global CSS template and the cover-letter image
 ├── migrations/                 # Alembic schema migrations

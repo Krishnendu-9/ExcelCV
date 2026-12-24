@@ -20,7 +20,8 @@ from typing import Iterable, Sequence
 import streamlit as st
 
 from src.auth_utils import get_session_user
-from src.database import Analysis, get_db
+from src.database import Analysis
+from src.services import records
 from src.ui.list_pages import (
     fmt_dt,
     inject_list_page_css,
@@ -70,17 +71,7 @@ def _delete_ids(ids: Iterable[str]) -> int:
     id_list = [str(i) for i in ids if i]
     if not user or not id_list:
         return 0
-    db = get_db()
-    try:
-        deleted = (
-            db.query(Analysis)
-            .filter(Analysis.id.in_(id_list), Analysis.user_id == user["id"])
-            .delete(synchronize_session=False)
-        )
-        db.commit()
-        return int(deleted or 0)
-    finally:
-        db.close()
+    return records.delete_analyses(user["id"], id_list)
 
 
 def _matches_search(analysis: Analysis, needle: str) -> bool:
@@ -400,16 +391,7 @@ def render_my_analyses_page() -> None:
     _ensure_state()
 
     with st.container(key="lp_shell_myanalyses"):
-        db = get_db()
-        try:
-            analyses: list[Analysis] = (
-                db.query(Analysis)
-                .filter(Analysis.user_id == user["id"])
-                .order_by(Analysis.created_at.desc())
-                .all()
-            )
-        finally:
-            db.close()
+        analyses: list[Analysis] = records.list_analyses(user["id"])
 
         render_page_header(
             title="My Analyses",

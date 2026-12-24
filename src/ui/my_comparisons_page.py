@@ -9,7 +9,7 @@ import html
 import streamlit as st
 
 from src.auth_utils import get_session_user
-from src.database import Comparison, get_db
+from src.services import records
 from src.ui.compare_report import _load_saved_comparison_into_session
 from src.ui.list_pages import (
     fmt_dt,
@@ -36,16 +36,7 @@ def render_my_comparisons_page() -> None:
     inject_list_page_css()
 
     with st.container(key="lp_shell_mycomparisons"):
-        db = get_db()
-        try:
-            comparisons = (
-                db.query(Comparison)
-                .filter(Comparison.user_id == user["id"])
-                .order_by(Comparison.created_at.desc())
-                .all()
-            )
-        finally:
-            db.close()
+        comparisons = records.list_comparisons(user["id"])
 
         render_page_header(
             title="My Comparisons",
@@ -130,21 +121,7 @@ def render_my_comparisons_page() -> None:
                 if st.session_state.get(f"confirm_delete_cmp_{comparison.id}"):
 
                     def _delete_cmp(target_id=comparison.id, owner_id=user["id"]):
-                        db2 = get_db()
-                        try:
-                            rec = (
-                                db2.query(Comparison)
-                                .filter(
-                                    Comparison.id == target_id,
-                                    Comparison.user_id == owner_id,
-                                )
-                                .first()
-                            )
-                            if rec:
-                                db2.delete(rec)
-                                db2.commit()
-                        finally:
-                            db2.close()
+                        records.delete_comparison(owner_id, target_id)
                         st.session_state.pop(f"confirm_delete_cmp_{target_id}", None)
                         st.session_state["ui_toast"] = {
                             "message": "Comparison deleted.",

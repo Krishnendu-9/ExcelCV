@@ -11,6 +11,7 @@ from src.auth_utils import get_session_user
 from src.config import MAX_FILE_BYTES, MAX_FILE_MB
 from src.pdf_utils import extract_cv, parse_confidence_chip
 from src.rate_limit import RateLimitExceeded
+from src.services import records
 from src.services.analysis import analyze_cv
 from src.ui.app_utils import _coerce_score, _normalize_missing_skills, _sanitize_cv_filename
 from src.ui.common import issue_count
@@ -274,23 +275,9 @@ def _autosave_analysis(cv_name: str, job_description: str, analysis: Dict[str, A
     if not user:
         return
     try:
-        from src.database import Analysis as AnalysisModel
-        from src.database import get_db as _get_db
-
-        match_score = float(analysis.get("match_score", 0))
-        db = _get_db()
-        try:
-            record = AnalysisModel(
-                user_id=user["id"],
-                cv_name=cv_name,
-                job_description=job_description,
-                result=analysis,
-                match_score=match_score,
-            )
-            db.add(record)
-            db.commit()
-        finally:
-            db.close()
+        records.save_analysis(
+            user["id"], cv_name=cv_name, job_description=job_description, result=analysis
+        )
     except Exception:
         # Saving is best effort: the user still has the report on screen.
         logging.getLogger(__name__).exception("Could not save an analysis")

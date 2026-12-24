@@ -7,7 +7,7 @@ import logging
 import streamlit as st
 
 from src.auth_utils import get_session_user
-from src.database import CV, get_db
+from src.services import records
 from src.services.pdf_generator import generate_cv_pdf
 from src.ui.list_pages import (
     fmt_dt,
@@ -52,11 +52,7 @@ def render_my_cvs_page() -> None:
     inject_list_page_css()
 
     with st.container(key="lp_shell_mycvs"):
-        db = get_db()
-        try:
-            cvs = db.query(CV).filter(CV.user_id == user["id"]).order_by(CV.updated_at.desc()).all()
-        finally:
-            db.close()
+        cvs = records.list_cvs(user["id"])
 
         render_page_header(
             title="My CVs",
@@ -143,18 +139,7 @@ def render_my_cvs_page() -> None:
                     def _delete_cv(
                         target_id=cv.id, target_title=str(cv.title), owner_id=user["id"]
                     ):
-                        db2 = get_db()
-                        try:
-                            rec = (
-                                db2.query(CV)
-                                .filter(CV.id == target_id, CV.user_id == owner_id)
-                                .first()
-                            )
-                            if rec:
-                                db2.delete(rec)
-                                db2.commit()
-                        finally:
-                            db2.close()
+                        records.delete_cv(owner_id, target_id)
                         st.session_state.pop(f"confirm_delete_cv_{target_id}", None)
                         st.session_state["ui_toast"] = {
                             "message": f"Deleted '{target_title}'.",

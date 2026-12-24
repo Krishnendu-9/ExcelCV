@@ -9,12 +9,14 @@ from pathlib import Path
 
 import streamlit as st
 import streamlit.components.v1 as components
+from streamlit.runtime.uploaded_file_manager import UploadedFile
 
 from src.auth_utils import get_session_user
 from src.config import MAX_FILE_BYTES, MAX_FILE_MB
 from src.cover_letter.models import CoverLetterResult
 from src.cover_letter.service import generate_cover_letter
-from src.database import CV, get_db
+from src.database import CV
+from src.services import records
 from src.services.pdf_generator import generate_cv_pdf
 from src.ui.app_utils import _build_page_href
 
@@ -73,13 +75,7 @@ def _cover_letter_icon_data_uri() -> str:
 
 def _load_user_saved_cvs(user_id: str) -> list[CV]:
     """Return the signed-in user's saved CVs ordered by most-recent edit."""
-    if not user_id:
-        return []
-    db = get_db()
-    try:
-        return db.query(CV).filter(CV.user_id == user_id).order_by(CV.updated_at.desc()).all()
-    finally:
-        db.close()
+    return records.list_cvs(user_id)
 
 
 def _render_section_heading(step: int, title: str, subtitle: str = "") -> None:
@@ -688,7 +684,7 @@ def render_cover_letter_page() -> None:
                     placeholder="Choose a saved CV…",
                     key="cover_letter_saved_cv_pick",
                 )
-                chosen_saved_cv_id = cv_labels.get(pick, "")
+                chosen_saved_cv_id = cv_labels.get(pick, "") if pick else ""
             else:
                 uploaded_cv = st.file_uploader(
                     "Upload your CV (PDF or DOCX)",
@@ -869,7 +865,7 @@ def render_cover_letter_page() -> None:
             st.session_state[_STATE_SUCCESS] = ""
             st.session_state[_STATE_RESULT] = None
 
-            resolved_cv = None
+            resolved_cv: _SavedCVUpload | UploadedFile | None = None
             if source_choice == _RESUME_SOURCE_SAVED and saved_cvs:
                 if not chosen_saved_cv_id:
                     st.session_state[_STATE_ERROR] = "Please pick a saved CV."

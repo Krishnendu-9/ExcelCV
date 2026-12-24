@@ -167,9 +167,9 @@ def _clear_analysis_state(clear_comparison: bool = True) -> None:
         st.session_state.pop("compare_jd", None)
         st.session_state.pop("compare_selected_files", None)
         st.session_state.pop("compare_cvs_rev", None)
-        for key in list(st.session_state.keys()):
-            if str(key).startswith("compare_cvs_input_"):
-                st.session_state.pop(key, None)
+        for state_key in list(st.session_state.keys()):
+            if str(state_key).startswith("compare_cvs_input_"):
+                st.session_state.pop(state_key, None)
 
 
 @lru_cache(maxsize=4)

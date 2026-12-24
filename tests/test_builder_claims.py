@@ -33,7 +33,7 @@ from streamlit.testing.v1 import AppTest
 
 from src.ui import cv_builder_html, cv_builder_page
 from src.ui.cv_builder_constants import SECTION_IDS
-from tests.test_builder_state_navigation import CV_A, _app, _FakeDb
+from tests.test_builder_state_navigation import CV_A, _app, _FakeRecords
 
 CV_FULL = dict(CV_A, interests=["Chess"])
 TEMPLATES = ("classic", "modern", "creative")
@@ -93,7 +93,7 @@ class _Builder(unittest.TestCase):
             id="cv-full", title="Full", template="classic", data=CV_FULL, updated_at=None
         )
         for name, value in (
-            ("get_db", lambda: _FakeDb({"cv-full": record})),
+            ("records", _FakeRecords({"cv-full": record})),
             ("get_session_user", lambda: {"id": "u1", "email": "u@example.com"}),
         ):
             patcher = mock.patch.object(cv_builder_page, name, value)

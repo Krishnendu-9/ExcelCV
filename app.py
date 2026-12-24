@@ -34,25 +34,15 @@ from src.ui.app_utils import (
     _restore_report_snapshot,
 )
 from src.ui.auth_page import render_auth_page
+from src.ui.compare_report import render_compare_report_page
 from src.ui.css_injection import (
     inject_compact_header_css,
+    inject_dropdown_outside_click,
     inject_file_uploader_spacing_css,
     inject_fixed_top_bar,
     inject_footer_full_width,
+    inject_header_layout_override,
 )
-
-try:
-    from src.ui.css_injection import inject_dropdown_outside_click, inject_header_layout_override
-except ImportError:
-
-    def inject_header_layout_override() -> None:
-        return None
-
-    def inject_dropdown_outside_click() -> None:
-        return None
-
-
-from src.ui.compare_report import render_compare_report_page
 from src.ui.cv_builder_page import render_cv_builder_page
 from src.ui.cv_builder_state import BUILDER_MIRROR_KEY, protect_builder_widget_state
 from src.ui.layout import render_site_footer, render_top_nav

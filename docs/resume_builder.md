@@ -246,11 +246,11 @@ Link rendering rule:
 ## Toolbar
 
 Two-zone horizontal area at the top of the workspace (route container `cvb-toolbar-native`).
-Visual style follows CVReviewer's pattern: metadata clustered on the left, action buttons
+Metadata is clustered on the left and action buttons
 clustered on the right, with deliberate breathing room in the middle. The container is
 **transparent with no borders** — chip and actions appear to float on the page background
-rather than sit inside a distinct toolbar bar. This matches CVReviewer's placement, where
-the toolbar reads as two floating zones, not a unified strip.
+rather than sit inside a distinct toolbar bar, so the toolbar reads as two floating zones,
+not a unified strip.
 
 ### Layout
 

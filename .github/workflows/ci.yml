@@ -30,7 +30,6 @@ jobs:
           ruff check app.py src tests
 
       - name: Type check (mypy)
-        # Streamlit UI pages are excluded in pyproject.toml ([[tool.mypy.overrides]]).
         run: |
           mypy app.py src
 

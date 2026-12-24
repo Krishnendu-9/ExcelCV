@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping
+from typing import Any
 
 import streamlit as st
 
+from src.colour import css_hex
 from src.database import CV
 from src.ui.cv_builder_constants import (
     CVB_INIT_FLAG_KEYS,
@@ -26,9 +28,12 @@ from src.ui.cv_builder_value_utils import (
     _safe_int,
 )
 
+DEFAULT_ACCENT = "#2563eb"
+
 
 def _normalize_builder_tuning_state() -> None:
     ss = st.session_state
+    ss["cvb_accent_color"] = css_hex(ss.get("cvb_accent_color"), DEFAULT_ACCENT)
     ss["cvb_font_size"] = max(8, min(16, _safe_int(ss.get("cvb_font_size", 11), 11)))
     ss["cvb_line_height"] = max(1.0, min(2.0, _safe_float(ss.get("cvb_line_height", 1.4), 1.4)))
     ss["cvb_entry_spacing"] = max(0, min(24, _safe_int(ss.get("cvb_entry_spacing", 8), 8)))
@@ -82,7 +87,7 @@ def _copy_state_value(value: object) -> object:
     return value
 
 
-def _persistable_dynamic_keys(ss: dict) -> set[str]:
+def _persistable_dynamic_keys(ss: Mapping[Any, Any]) -> set[str]:
     keys: set[str] = set()
     for sid in SECTION_IDS:
         keys.add(f"cvb_section_open_{sid}")
@@ -643,7 +648,7 @@ def load_cv_into_builder(cv_record: CV) -> None:
     protect_builder_widget_state()
 
 
-def _builder_backup_data(state: Mapping[str, object]) -> dict:
+def _builder_backup_data(state: Mapping[Any, Any]) -> dict:
     """The builder state a backup carries, taken from *state*.
 
     An allowlist: the CV's content and settings (the keys the mirror protects) and the

@@ -340,8 +340,7 @@ the main files are named.
   `data/.gitkeep`.
 - `docs/` — this guide, `docs/SETUP.md`, `docs/KNOWN_ISSUES.md`,
   `docs/METRICS_DOCUMENTATION.md`, the feature references (`docs/report_page.md`,
-  `docs/compareCV.md`, `docs/resume_builder.md`), the original build plan
-  `docs/PRD_CV.txt`, a requirements spreadsheet in `docs/BRD/`, the README demo GIFs in
+  `docs/compareCV.md`, `docs/resume_builder.md`), the README demo GIFs in
   `docs/images/`, and `docs/guides/`, which holds one Markdown file per guide article
   (section 3).
 - `scripts/` (all files) — `scripts/pip_audit_ignores.py` parses the pip-audit ignore list
@@ -372,6 +371,10 @@ the main files are named.
   - `src/services/comparison_pdf.py` — the comparison PDF.
   - `src/services/pdf_generator.py` — saved-CV PDF export (ReportLab).
   - `src/services/evaluation.py` — MAE / RMSE / correlation for the evaluation toolkit.
+  - `src/services/records.py` — saved CVs, analyses and comparisons, every query scoped to
+    the owner. Pages call it instead of opening database sessions; a test enforces that.
+  - `src/services/accounts.py` — the Settings page's account changes: email, password,
+    Google unlink and account deletion.
 - `src/cover_letter/` (all files) — the cover-letter feature; section 4.3 describes each module.
 - `src/ui/` — every page renderer and its styling. Main modules: `src/ui/upload.py`,
   `src/ui/report.py`, `src/ui/compare_report.py`, `src/ui/cv_builder_page.py`,

@@ -26,13 +26,6 @@ show_error_codes = true
 pretty = true
 exclude = "(^venv/|^\\.venv/|^tmp_pdf_preview/)"
 
-[[tool.mypy.overrides]]
-# Streamlit UI pages: widget and session_state types are too loose to check usefully
-# yet (42 errors when this was added, none of them real bugs). Take modules off this
-# list as they are cleaned up.
-module = ["src.ui.*", "src.cover_letter.page"]
-ignore_errors = true
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q -p no:cacheprovider"
@@ -43,8 +36,9 @@ filterwarnings = [
 
 [tool.coverage.run]
 source = ["src"]
-omit = ["src/ui/*", "src/cover_letter/page.py"]
 
 [tool.coverage.report]
+# The whole of src, pages included, measured at 74.6% on 2026-12-25. A floor, not a target.
+fail_under = 74
 show_missing = false
 skip_covered = true

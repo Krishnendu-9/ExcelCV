@@ -7,6 +7,7 @@ import html
 import logging
 from io import BytesIO
 from textwrap import dedent
+from typing import Any
 
 import streamlit as st
 import streamlit.components.v1 as components
@@ -607,7 +608,7 @@ def _build_staged_compare_uploads(staged_files: list[dict[str, object]]) -> list
     return uploads
 
 
-def _render_selected_compare_files(staged_files: list[dict[str, object]]) -> int | None:
+def _render_selected_compare_files(staged_files: list[dict[str, Any]]) -> int | None:
     """Render compact selected-file rows with inline delete actions."""
     if not staged_files:
         return None
@@ -884,7 +885,7 @@ def _render_compare_form_card(current_user) -> None:
             help=f"Maximum {MAX_FILE_MB}MB per file. We will rank resumes by final score.",
         )
 
-        staged_files: list[dict[str, object]] = list(
+        staged_files: list[dict[str, Any]] = list(
             st.session_state.get("compare_selected_files", [])
         )
         if newly_uploaded:
@@ -1026,7 +1027,7 @@ def _run_comparison_with_progress(
     files are processed in order.
     """
     total = max(1, len(compare_files))
-    status_lines: list[str] = []
+    status_lines: list[tuple[str, str, str]] = []
     icon_by_status = {
         "running": "&#9203;",  # ⏳
         "done": "&#9989;",  # ✅

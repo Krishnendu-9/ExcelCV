@@ -7,13 +7,16 @@ import json
 import logging
 import re
 import uuid
+from collections.abc import Mapping
 from datetime import datetime
+from typing import Any
 
 import streamlit as st
 import streamlit.components.v1 as components
 
 from src.auth_utils import get_session_user
-from src.database import CV, get_db
+from src.rate_limit import RateLimitExceeded
+from src.services import records
 from src.ui.cv_builder_assets import (
     _inject_builder_css_native,
     _inject_builder_final_alignment_overrides,
@@ -50,7 +53,11 @@ from src.ui.cv_builder_forms import (
     _summary_section,
 )
 from src.ui.cv_builder_html import _build_preview_source, generate_cv_html
-from src.ui.cv_builder_pdf import _build_pdf_ready_html, _render_html_to_pdf_bytes
+from src.ui.cv_builder_pdf import (
+    _build_pdf_ready_html,
+    _render_html_to_pdf_bytes,
+    charge_pdf_export,
+)
 from src.ui.cv_builder_state import (
     _builder_backup_data,
     _clear_link_query_params,
@@ -83,16 +90,12 @@ def _load_cv_for_builder_if_requested() -> None:
     user = get_session_user()
     if not user:
         return
-    db = get_db()
-    try:
-        cv = db.query(CV).filter(CV.id == load_id, CV.user_id == user["id"]).first()
-        if cv:
-            load_cv_into_builder(cv)
-            st.session_state["ui_toast"] = {"message": f"Loaded '{cv.title}'", "icon": "✅"}
-        else:
-            st.warning("CV not found.")
-    finally:
-        db.close()
+    cv = records.get_cv(user["id"], load_id)
+    if cv:
+        load_cv_into_builder(cv)
+        st.session_state["ui_toast"] = {"message": f"Loaded '{cv.title}'", "icon": "✅"}
+    else:
+        st.warning("CV not found.")
 
 
 def _save_cv(cv_data: dict, title: str, template: str) -> bool:
@@ -100,35 +103,30 @@ def _save_cv(cv_data: dict, title: str, template: str) -> bool:
     if not user:
         st.warning("Please sign in to save your CV.")
         return False
-    db = get_db()
     try:
-        loaded_id = st.session_state.get("cvb_loaded_cv_id")
-        if loaded_id:
-            cv = db.query(CV).filter(CV.id == loaded_id, CV.user_id == user["id"]).first()
-            if cv:
-                cv.title = title
-                cv.template = template
-                cv.data = cv_data
-                db.commit()
-                return True
-        cv = CV(user_id=user["id"], title=title, template=template, data=cv_data)
-        db.add(cv)
-        db.commit()
-        db.refresh(cv)
-        st.session_state["cvb_loaded_cv_id"] = cv.id
-        return True
+        cv_id = records.save_cv(
+            user["id"],
+            st.session_state.get("cvb_loaded_cv_id"),
+            title=title,
+            template=template,
+            data=cv_data,
+        )
     except Exception:
         _logger.exception("Could not save a resume from the builder")
-        db.rollback()
         return False
-    finally:
-        db.close()
+    st.session_state["cvb_loaded_cv_id"] = cv_id
+    return True
 
 
 # ─── PDF / backup helpers ─────────────────────────────────────────────────────
 
 
-@st.cache_data(show_spinner=False)
+PDF_EXPORT_FAILED = "The PDF could not be made. Please try again in a moment."
+IMPORT_FAILED = "That file could not be imported. Choose a Backup file saved from this builder."
+
+
+# Bounded: each entry holds a whole PDF, and the cache is shared by every session.
+@st.cache_data(show_spinner=False, max_entries=64, ttl=3600)
 def _cached_generate_cv_pdf(
     data_json: str,
     template: str,
@@ -165,8 +163,9 @@ def _cached_generate_cv_pdf(
         )
         pdf_ready_html = _build_pdf_ready_html(preview_html)
         return _render_html_to_pdf_bytes(pdf_ready_html), ""
-    except Exception as exc:
-        return None, str(exc)
+    except Exception:
+        _logger.exception("Could not render the builder's PDF")
+        return None, PDF_EXPORT_FAILED
 
 
 def _pdf_request_payload(
@@ -220,7 +219,7 @@ def _get_backup_json() -> str:
     return json.dumps(_builder_backup_data(st.session_state), indent=2, default=str)
 
 
-def _build_resume_pdf_filename(ss: dict) -> str:
+def _build_resume_pdf_filename(ss: Mapping[Any, Any]) -> str:
     full_name = str(ss.get("cvb_full_name", "") or "").strip()
     cv_title = str(ss.get("cvb_cv_title", "") or "").strip()
 
@@ -256,8 +255,9 @@ def _import_from_json(uploaded_file) -> None:
         _init_builder()
         st.session_state["cvb_show_import"] = False
         _rerun_resume_builder()
-    except Exception as exc:
-        st.error(f"Import failed: {exc}")
+    except Exception:
+        _logger.warning("Could not import a builder backup", exc_info=True)
+        st.error(IMPORT_FAILED)
 
 
 def _reset_all() -> None:
@@ -299,8 +299,8 @@ def _render_sections_list_component(
 ) -> None:
     """Render a unified section list via components.html with SortableJS.
 
-    Each row is [grip SVG | truncated label | eye SVG] — all inside one card,
-    matching CVReviewer's layout exactly.  Order and visibility changes are
+    Each row is [grip SVG | truncated label | eye SVG] — all inside one card.
+    Order and visibility changes are
     communicated back to Streamlit via a hidden text-input bridge widget.
     """
     ITEM_H = 46
@@ -434,7 +434,7 @@ def _render_style_component(
     show_icons: bool,
     is_dark: bool,
 ) -> None:
-    """STYLE section as a custom HTML component matching CVReviewer exactly.
+    """STYLE section as a custom HTML component.
 
     Accent swatches (24px circles, 4-per-row grid, ring-2 on selected),
     Font Scale / Line Height / Entry Spacing sliders (6px track),
@@ -852,7 +852,7 @@ def _render_middle_panel_native() -> None:
         st.info("All sections are hidden. Enable sections from the left sidebar.")
         return
 
-    # Custom CVReviewer-style section: header row (icon + label on left, chevron button
+    # Custom section: header row (icon + label on left, chevron button
     # on right) + conditionally-rendered content. Replaces st.expander entirely so we
     # have full control over the visual layout.
     for sid in visible_order:
@@ -1088,8 +1088,12 @@ def render_cv_builder_page() -> None:
                             if st.button(
                                 "Download PDF", key="cvb_toolbar_download_prepare", type="primary"
                             ):
-                                with st.spinner("Preparing PDF..."):
-                                    bytes_out, err_out = _cached_generate_cv_pdf(*pdf_args)
+                                try:
+                                    charge_pdf_export()
+                                    with st.spinner("Preparing PDF..."):
+                                        bytes_out, err_out = _cached_generate_cv_pdf(*pdf_args)
+                                except RateLimitExceeded as exc:
+                                    bytes_out, err_out = None, str(exc)
                                 ss["cvb_pdf_hash"] = pdf_hash
                                 ss["cvb_pdf_bytes"] = bytes_out
                                 ss["cvb_pdf_error"] = err_out
@@ -1124,7 +1128,7 @@ def render_cv_builder_page() -> None:
             if uploaded:
                 _import_from_json(uploaded)
         if pdf_error:
-            st.warning(f"PDF export unavailable: {pdf_error}")
+            st.warning(pdf_error)
 
         with st.container(key="cvb-main-native"):
             col_sidebar, col_editor, col_preview = st.columns(

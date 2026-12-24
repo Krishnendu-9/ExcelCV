@@ -1,174 +1,34 @@
 """Settings page - profile, preferences, login info, account deletion."""
 
 import html
-import logging
 from datetime import timezone
 
 import streamlit as st
-from sqlalchemy import or_
 
 from src.auth_utils import (
     GOOGLE_ONLY_PASSWORD,
-    bump_session_version,
-    email_problem,
-    email_rate_limit_keys,
     get_session_user,
-    hash_password,
     logout_user,
-    password_problem,
     revoke_session_cookie,
     set_session_cookie,
-    verify_password,
 )
-from src.database import (
-    CV,
-    Analysis,
-    Comparison,
-    PasswordResetToken,
-    RateLimitCounter,
-    User,
-    UserSession,
-    get_db,
-)
-
-_logger = logging.getLogger(__name__)
-
-# ─── DB helpers ────────────────────────────────────────────────────────────────
-
-
-def _load_db_user(user_id: str):
-    db = get_db()
-    try:
-        return db.query(User).filter(User.id == user_id).first()
-    finally:
-        db.close()
-
-
-def _get_user_stats(user_id: str) -> dict[str, int]:
-    """Lightweight counts to power the profile card stats row."""
-    db = get_db()
-    try:
-        return {
-            "cvs": db.query(CV).filter(CV.user_id == user_id).count(),
-            "analyses": db.query(Analysis).filter(Analysis.user_id == user_id).count(),
-            "comparisons": db.query(Comparison).filter(Comparison.user_id == user_id).count(),
-        }
-    finally:
-        db.close()
-
-
-def _change_email(user_id: str, current_password: str, new_email: str) -> tuple[bool, str]:
-    db = get_db()
-    try:
-        user = db.query(User).filter(User.id == user_id).first()
-        if not user:
-            return False, "User not found."
-        if user.hashed_password == GOOGLE_ONLY_PASSWORD:
-            return False, "Google-only accounts cannot change email here."
-        if not verify_password(current_password, user.hashed_password):
-            return False, "Current password is incorrect."
-        problem = email_problem(new_email)
-        if problem:
-            return False, problem
-        cleaned = new_email.lower().strip()
-        if db.query(User).filter(User.email == cleaned).first():
-            return False, "This email is already in use."
-        user.email = cleaned
-        db.commit()
-        return True, "Email updated successfully."
-    except Exception:
-        db.rollback()
-        _logger.exception("Email change failed")
-        return False, "Could not update email. Please try again."
-    finally:
-        db.close()
+from src.services import accounts
+from src.services.records import count_records
 
 
 def _change_password(user_id: str, current_password: str, new_password: str) -> tuple[bool, str]:
-    """Change the password and sign out every other session of this account.
+    """Change the password; this session stays signed in and every other one ends.
 
-    The current session stays signed in: its user dict moves to the new
-    session_version and, with persistent login on, it gets a fresh cookie.
+    The service moves the account to a new session version, which signs out every
+    session. This one then moves to that version too and, with persistent login
+    on, gets a fresh cookie.
     """
-    db = get_db()
-    try:
-        user = db.query(User).filter(User.id == user_id).first()
-        if not user:
-            return False, "User not found."
-        if user.hashed_password == GOOGLE_ONLY_PASSWORD:
-            return False, "Google-only accounts cannot change password here."
-        if not verify_password(current_password, user.hashed_password):
-            return False, "Current password is incorrect."
-        problem = password_problem(new_password)
-        if problem:
-            return False, problem
-        user.hashed_password = hash_password(new_password)
-        new_version = bump_session_version(db, user)
-        db.commit()
-        session_user = st.session_state.get("user")
-        if isinstance(session_user, dict) and session_user.get("id") == user_id:
-            session_user["session_version"] = new_version
-            set_session_cookie(session_user)
-        return True, "Password updated. Other devices have been signed out."
-    except Exception:
-        db.rollback()
-        _logger.exception("Password change failed")
-        return False, "Could not update password. Please try again."
-    finally:
-        db.close()
-
-
-def _disconnect_google(user_id: str) -> tuple[bool, str]:
-    """Unlink the Google identity. Refuses if it would lock the user out (no password set)."""
-    db = get_db()
-    try:
-        user = db.query(User).filter(User.id == user_id).first()
-        if not user:
-            return False, "User not found."
-        if user.hashed_password == GOOGLE_ONLY_PASSWORD:
-            return False, "Set a password first — disconnecting Google would lock you out."
-        if not user.google_id:
-            return False, "Google account is not connected."
-        user.google_id = None
-        db.commit()
-        return True, "Google account disconnected."
-    except Exception:
-        db.rollback()
-        _logger.exception("Google disconnect failed")
-        return False, "Could not disconnect Google. Please try again."
-    finally:
-        db.close()
-
-
-def _delete_account(user_id: str) -> tuple[bool, str]:
-    db = get_db()
-    try:
-        db.query(PasswordResetToken).filter(PasswordResetToken.user_id == user_id).delete()
-        db.query(UserSession).filter(UserSession.user_id == user_id).delete()
-        db.query(Analysis).filter(Analysis.user_id == user_id).delete()
-        db.query(CV).filter(CV.user_id == user_id).delete()
-        db.query(Comparison).filter(Comparison.user_id == user_id).delete()
-        user = db.query(User).filter(User.id == user_id).first()
-        if not user:
-            return False, "User not found."
-        # Throttling counters keyed on the address expire within the hour anyway, but
-        # they name the person, so they go with the account.
-        whole, prefixes = email_rate_limit_keys(user.email)
-        db.query(RateLimitCounter).filter(
-            or_(
-                RateLimitCounter.key.in_(whole),
-                *(RateLimitCounter.key.startswith(p, autoescape=True) for p in prefixes),
-            )
-        ).delete(synchronize_session=False)
-        db.delete(user)
-        db.commit()
-        return True, "Account deleted."
-    except Exception:
-        db.rollback()
-        _logger.exception("Account deletion failed")
-        return False, "Could not delete account. Please try again."
-    finally:
-        db.close()
+    ok, message, new_version = accounts.change_password(user_id, current_password, new_password)
+    session_user = st.session_state.get("user")
+    if ok and isinstance(session_user, dict) and session_user.get("id") == user_id:
+        session_user["session_version"] = new_version
+        set_session_cookie(session_user)
+    return ok, message
 
 
 # ─── Inline SVG icons (Lucide-style) ───────────────────────────────────────────
@@ -687,11 +547,11 @@ def render_settings_page() -> None:
         user_email = user.get("email", "")
         user_name = user.get("full_name") or user_email.split("@")[0]
 
-        db_user = _load_db_user(user_id)
+        db_user = accounts.load_user(user_id)
         is_google = bool(db_user and db_user.google_id)
         is_password_account = bool(db_user and db_user.hashed_password != GOOGLE_ONLY_PASSWORD)
         member_since = db_user.created_at if db_user and db_user.created_at else None
-        stats = _get_user_stats(user_id)
+        stats = count_records(user_id)
 
         # ─── Profile card ─────────────────────────────────────────────────────
         initials = "".join([part[0] for part in user_name.split()[:2] if part]).upper() or "U"
@@ -783,7 +643,7 @@ def render_settings_page() -> None:
                         if st.button(
                             "Disconnect Google", key="settings_disconnect_google", width="stretch"
                         ):
-                            ok, msg = _disconnect_google(user_id)
+                            ok, msg = accounts.disconnect_google(user_id)
                             if ok:
                                 # A toast survives the rerun; st.success would not.
                                 st.session_state["ui_toast"] = {"message": msg, "icon": "✅"}
@@ -843,7 +703,7 @@ def render_settings_page() -> None:
                             "Save Email", key="settings_save_email", type="primary", width="stretch"
                         ):
                             if new_email and cur_pass:
-                                ok, msg = _change_email(user_id, cur_pass, new_email)
+                                ok, msg = accounts.change_email(user_id, cur_pass, new_email)
                                 if ok:
                                     st.session_state["user"]["email"] = new_email.lower().strip()
                                     st.session_state.pop("settings_panel", None)
@@ -941,7 +801,7 @@ def render_settings_page() -> None:
                         type="primary",
                         width="stretch",
                     ):
-                        ok, msg = _delete_account(user_id)
+                        ok, msg = accounts.delete_account(user_id)
                         if ok:
                             revoke_session_cookie()
                             logout_user()

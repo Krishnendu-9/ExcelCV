@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from src.colour import readable_on
+from src.colour import css_hex, readable_on
 from src.ui.cv_builder_constants import (
     SECTION_ID_TO_LABEL,
     TEMPLATE_CONFIGS,
@@ -39,7 +39,7 @@ def _build_preview_source(cv_data: dict) -> dict:
     return src
 
 
-# --- CVReviewer template-structure overrides (safe, isolated) ---
+# --- Template structure (safe, isolated) ---
 def generate_cv_html(
     data: dict,
     template: str = "classic",
@@ -56,13 +56,14 @@ def generate_cv_html(
 ) -> str:
     """Generate template-accurate resume preview HTML.
 
-    This override keeps data contracts intact while aligning structure with CVReviewer:
+    It keeps the data contracts intact and gives each template its own structure:
     - modern: strong sidebar + main content
     - classic: ATS single-column
     - creative: light sidebar + editorial right content
     """
     tpl = _normalize_template(template)
     cfg = dict(TEMPLATE_CONFIGS.get(tpl, TEMPLATE_CONFIGS["classic"]))
+    accent_color = css_hex(accent_color)
     if accent_color:
         cfg["primary"] = accent_color
         cfg["rule"] = accent_color
@@ -449,7 +450,7 @@ def generate_cv_html(
         + "</div>"
     )
 
-    # Modern (CVReviewer-like blue sidebar)
+    # Modern (blue sidebar)
     left_pref_modern = {"skills", "languages", "certifications", "interests"}
     left_modern_ids = [sid for sid in order if sid in left_pref_modern and vis.get(sid, True)]
     right_modern_ids = [
@@ -487,7 +488,7 @@ def generate_cv_html(
         + "</div></div>"
     )
 
-    # Creative (CVReviewer-like light/colored sidebar)
+    # Creative (light, coloured sidebar)
     left_pref_creative = {"skills", "languages", "interests"}
     right_creative_ids = [
         sid

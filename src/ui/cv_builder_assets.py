@@ -764,7 +764,7 @@ def _inject_sections_relay_js() -> None:
 
 
 def _inject_middle_section_exact_css(is_dark: bool = False) -> None:
-    """Final high-specificity middle-panel card overrides for CVReviewer parity."""
+    """Final high-specificity overrides for the middle panel's section cards."""
     st.markdown(
         """
 <style>
@@ -2810,7 +2810,7 @@ body.cvb-reset-open .st-key-cvb-reset-float-native {{
 /* Custom section cards replaced st.expander; chevron is rendered as a plain
    st.button so no DOM hiding is needed. */
 
-/* ─── Custom section card (CVReviewer-style: icon+label LEFT, chevron RIGHT) ─── */
+/* ─── Custom section card: icon and label on the left, chevron on the right ─── */
 /* Outer card */
 .st-key-cvb-section-personal,
 .st-key-cvb-section-summary,
@@ -3419,8 +3419,8 @@ body.cvb-reset-open .st-key-cvb-reset-float-native {{
   margin: 0 !important;
 }}
 /* Two-column outer layout: meta-left | actions-right.
-   Actions hug the right edge of the page (matches CVReviewer's placement — their Reset
-   button sits ~60px from viewport right edge). Toolbar's natural 20px right padding +
+   Actions hug the right edge of the page, the Reset button about 60px from the
+   viewport's right edge. Toolbar's natural 20px right padding +
    page padding already gives that breathing room, so no extra padding-right is needed here.
    ⚠️ Streamlit renamed data-testid="column" → "stColumn" in newer versions, so we target BOTH.
    Without the "stColumn" variant, none of these rules apply on current Streamlit, which was
@@ -3467,7 +3467,7 @@ body.cvb-reset-open .st-key-cvb-reset-float-native {{
   margin-left: 6px !important;
 }}
 
-/* ── FLAT TEXT+ICON BUTTONS (CVReviewer style): Import / Backup / Save ──
+/* ── FLAT TEXT+ICON BUTTONS: Import / Backup / Save ──
    No borders, no card backgrounds; subtle pill highlight on hover only. */
 [data-testid="stAppViewContainer"] .st-key-cvb-toolbar-actions-native [data-testid="stElementContainer"].st-key-cvb_toolbar_import button,
 [data-testid="stAppViewContainer"] .st-key-cvb-toolbar-actions-native [data-testid="stElementContainer"].st-key-cvb_toolbar_backup button,
@@ -3501,7 +3501,7 @@ body.cvb-reset-open .st-key-cvb-reset-float-native {{
   cursor: pointer !important;
   transition: background-color .16s ease, color .16s ease !important;
 }}
-/* Bigger Lucide-style icons (18px) to match CVReviewer */
+/* Bigger Lucide-style icons (18px) */
 [data-testid="stAppViewContainer"] .st-key-cvb-toolbar-actions-native [data-testid="stElementContainer"].st-key-cvb_toolbar_import button::before,
 [data-testid="stAppViewContainer"] .st-key-cvb-toolbar-actions-native [data-testid="stElementContainer"].st-key-cvb_toolbar_backup button::before,
 [data-testid="stAppViewContainer"] .st-key-cvb-toolbar-actions-native [data-testid="stElementContainer"].st-key-cvb_toolbar_save button::before {{
@@ -3550,7 +3550,7 @@ body.cvb-reset-open .st-key-cvb-reset-float-native {{
   color: inherit !important;
 }}
 
-/* ── Download PDF: primary blue CTA (CVReviewer style: vibrant blue, larger icon) ──
+/* ── Download PDF: primary blue CTA (vibrant blue, larger icon) ──
    Covers BOTH variants:
    - cvb_toolbar_download         → real download button (PDF bytes ready)
    - cvb_toolbar_download_prepare → "Prepare PDF" button (lazy generation fallback)

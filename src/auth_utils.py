@@ -10,9 +10,10 @@ Sessions
     signs out any session or cookie issued under an older version.
 
     The cookie is written from JavaScript, because Streamlit gives a script no way to set
-    response headers, so it cannot be HttpOnly. SameSite=Strict, Secure on HTTPS, the
-    server-side record and the strict Content-Security-Policy the load balancer sends
-    (deploy/haproxy.cfg) are what protect it instead.
+    response headers, so it cannot be HttpOnly. SameSite=Strict, Secure on HTTPS and the
+    server-side record protect it instead. The load balancer's Content-Security-Policy
+    (deploy/haproxy.cfg) has to allow inline scripts for Streamlit, so it would not stop
+    an injected script from reading the cookie (docs/KNOWN_ISSUES.md §13).
 
 Throttling
     Counters live in the database (src/rate_limit.py), so every app process behind the

@@ -26,7 +26,7 @@ from streamlit.testing.v1 import AppTest
 
 from src.ui import cv_builder_page, cv_builder_state
 from src.ui.cv_builder_constants import SECTION_IDS
-from tests.test_builder_state_navigation import CV_A, CV_A_FIELDS, _FakeDb
+from tests.test_builder_state_navigation import CV_A, CV_A_FIELDS, _FakeRecords
 
 # A non-default section order: if Import loses the setup flags, _init_builder() resets it.
 B_ORDER = [
@@ -195,7 +195,7 @@ class BackupRoundTripTests(unittest.TestCase):
         records = {"cv-a": _record("cv-a", CV_A), "cv-b": _record("cv-b", CV_B)}
         user = {"id": "u1", "email": "u@example.com", "full_name": "U"}
         for name, value in (
-            ("get_db", lambda: _FakeDb(records)),
+            ("records", _FakeRecords(records)),
             ("get_session_user", lambda: user),
         ):
             patcher = mock.patch.object(cv_builder_page, name, value)

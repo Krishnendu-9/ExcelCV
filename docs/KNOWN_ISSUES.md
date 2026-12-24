@@ -17,6 +17,8 @@ the design. Read this before deploying ExcelCV anywhere other than your own mach
 | 10 | Hidden text in a resume was scored and sent to the model | Fixed (flagged and left out) |
 | 11 | A replica restart drops the browser sessions it held | Inherent to Streamlit |
 | 12 | Pillow is held below 13, which fixes 42 advisories | Open; advisories not reachable |
+| 13 | The remember-me cookie is readable by scripts on the page | Inherent to Streamlit |
+| 14 | A backup file could put HTML into the page rendered for PDF export | Fixed |
 
 ---
 
@@ -295,3 +297,40 @@ the Pillow block from the ignore list. Tried with 1.69 on the same date: the tes
 passed, but the file uploader is redesigned (a compact button instead of the drop zone)
 and the builder's live preview loses the CV header, so the CSS needs porting. Compare
 `scripts/ui_check.py` screenshots before and after.
+
+## 13. The remember-me cookie is readable by scripts on the page
+
+**Status: inherent to Streamlit.** With `ENABLE_PERSISTENT_LOGIN=1` the remember-me
+cookie is written from JavaScript, because Streamlit gives a script no way to set response
+headers, so it cannot be `HttpOnly`. The Content-Security-Policy in
+[deploy/haproxy.cfg](../deploy/haproxy.cfg) has to allow `'unsafe-inline'` and
+`'unsafe-eval'` scripts, because Streamlit renders inline scripts, so it limits where
+scripts load from and where data can be sent but does not stop an injected script from
+reading the cookie.
+
+What protects it: `SameSite=Strict`, `Secure` on HTTPS, and the server-side record. The
+cookie is a random token whose SHA-256 is a row in `user_sessions`, so signing out, a
+password change or a password reset ends it at once. Output that reaches the page from
+user data is escaped (`_escape_html` in the report pages). With persistent login off, the
+default, there is no cookie to steal.
+
+## 14. A backup file could put HTML into the page rendered for PDF export
+
+**Status: fixed on December 25, 2026.**
+
+The builder's accent colour was written into the preview's `<style>` block as it came.
+Every other setting was checked (the font against a fixed list, sizes clamped), but a
+Backup file is plain JSON, so one edited by hand, or sent by someone else, could carry an
+accent such as `red}</style><img src=…>`. The PDF export renders that page in headless
+Chromium on the server, which would have fetched the address in it, including the cloud
+metadata address.
+
+The fix, in three layers:
+
+- `css_hex()` in `src/colour.py` rebuilds the colour from its three channels, or falls back
+  to the default. It runs when a backup is imported or a saved CV is opened
+  (`_normalize_builder_tuning_state()`), and again in both renderers.
+- The Chromium page has no network: every request is aborted (`page.route`), and each step
+  has a time limit. The CV needs nothing from the network.
+- PDF exports are rate-limited per user and per client address, and the PDF cache is
+  bounded, because each export starts a browser.

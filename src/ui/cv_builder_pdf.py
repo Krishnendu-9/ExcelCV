@@ -1,4 +1,10 @@
-"""PDF rendering helpers for the CV builder."""
+"""PDF rendering helpers for the CV builder.
+
+The page Chromium renders is built from the user's own data, including a backup file
+they may have been sent, so the browser is given no network: every request the page
+makes is aborted. The CV needs none (system fonts, inline icons). Each step has a time
+limit, and exports are rate-limited, because every export starts a browser.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +14,33 @@ import subprocess
 import sys
 import tempfile
 
+from src import rate_limit
+from src.client_identity import client_ip
+from src.llm import _actor_key
 from src.ui.cv_builder_constants import A4_HEIGHT_PX, A4_WIDTH_PX
+
+# Time limits for one export: each Playwright step, and the whole child process on Windows.
+_STEP_TIMEOUT_MS = 15_000
+_PROCESS_TIMEOUT_SECONDS = 60
+
+_PDF_EXPORT_WINDOW_SECONDS = 60
+_PDF_EXPORTS_PER_ACTOR = 10
+_PDF_EXPORTS_PER_CLIENT = 30
+
+
+def charge_pdf_export() -> None:
+    """Count one export against the per-actor and per-client limits, or raise."""
+    window = _PDF_EXPORT_WINDOW_SECONDS
+    for key, limit in (
+        (f"pdf:{_actor_key()}", rate_limit.Limit(_PDF_EXPORTS_PER_ACTOR, window)),
+        (f"pdf:client:{client_ip()}", rate_limit.Limit(_PDF_EXPORTS_PER_CLIENT, window)),
+    ):
+        decision = rate_limit.hit(key, limit)
+        if not decision.allowed:
+            raise rate_limit.RateLimitExceeded(
+                "Too many PDF exports in a short time. "
+                f"Please wait about {decision.retry_after} seconds and try again."
+            )
 
 
 def _build_pdf_ready_html(preview_html: str) -> str:
@@ -55,16 +87,20 @@ def _render_html_to_pdf_bytes(html: str) -> bytes:
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
-        page = browser.new_page(viewport={"width": A4_WIDTH_PX, "height": A4_HEIGHT_PX})
-        page.set_content(html, wait_until="load")
-        page.emulate_media(media="screen")
-        pdf_bytes = page.pdf(
-            format="A4",
-            print_background=True,
-            prefer_css_page_size=True,
-            margin={"top": "0mm", "right": "0mm", "bottom": "0mm", "left": "0mm"},
-        )
-        browser.close()
+        try:
+            page = browser.new_page(viewport={"width": A4_WIDTH_PX, "height": A4_HEIGHT_PX})
+            page.set_default_timeout(_STEP_TIMEOUT_MS)
+            page.route("**/*", lambda route: route.abort())
+            page.set_content(html, wait_until="load")
+            page.emulate_media(media="screen")
+            pdf_bytes = page.pdf(
+                format="A4",
+                print_background=True,
+                prefer_css_page_size=True,
+                margin={"top": "0mm", "right": "0mm", "bottom": "0mm", "left": "0mm"},
+            )
+        finally:
+            browser.close()
     return pdf_bytes
 
 
@@ -96,17 +132,25 @@ def _render_html_to_pdf_bytes_windows_subprocess(html: str) -> bytes:
             "with sync_playwright() as p:\n"
             "    browser = p.chromium.launch(headless=True)\n"
             f"    page = browser.new_page(viewport={{'width': {A4_WIDTH_PX}, 'height': {A4_HEIGHT_PX}}})\n"
+            f"    page.set_default_timeout({_STEP_TIMEOUT_MS})\n"
+            "    page.route('**/*', lambda route: route.abort())\n"
             "    page.set_content(html, wait_until='load')\n"
             "    page.emulate_media(media='screen')\n"
             "    page.pdf(format='A4', print_background=True, prefer_css_page_size=True, margin={'top':'0mm','right':'0mm','bottom':'0mm','left':'0mm'}, path=str(outp))\n"
             "    browser.close()\n"
         )
-        proc = subprocess.run(
-            [sys.executable, "-c", py_script, html_path, pdf_path],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-c", py_script, html_path, pdf_path],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=_PROCESS_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(
+                f"Playwright PDF process timed out after {_PROCESS_TIMEOUT_SECONDS} s."
+            ) from exc
         if proc.returncode != 0:
             detail = (proc.stderr or proc.stdout or "").strip()
             raise RuntimeError(f"Playwright PDF process failed. {detail}")

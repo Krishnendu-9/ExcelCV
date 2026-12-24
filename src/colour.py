@@ -25,6 +25,17 @@ def rgb_to_hex(rgb: RGB) -> str:
     return "#" + "".join(f"{round(min(1.0, max(0.0, c)) * 255):02x}" for c in rgb)
 
 
+def css_hex(value: Optional[str], fallback: Optional[str] = None) -> Optional[str]:
+    """*value* rewritten as '#rrggbb', or *fallback* if it is not a hex colour.
+
+    The builder writes the accent colour into a <style> block that headless Chromium
+    renders for the PDF, and the colour can come from an uploaded backup, so only a
+    colour rebuilt from its three channels may reach the page.
+    """
+    rgb = hex_to_rgb(value)
+    return rgb_to_hex(rgb) if rgb is not None else fallback
+
+
 def _luminance(rgb: RGB) -> float:
     def channel(c: float) -> float:
         c = min(1.0, max(0.0, c))

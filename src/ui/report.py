@@ -1422,7 +1422,7 @@ def render_report_page(analysis: Dict[str, Any], name: str = "CV") -> None:
     contact_missing = contact_info.get("missing", [])
 
     # Build Sections category items
-    sections_items_list = []
+    sections_items_list: list[tuple[str, str, int | None]] = []
     missing_sections = sections_details.get("missing_sections", [])
     if missing_sections:
         sections_items_list.append(("Essential Sections", "error", len(missing_sections)))

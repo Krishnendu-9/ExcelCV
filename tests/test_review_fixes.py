@@ -65,7 +65,7 @@ class EmailProblemTests(unittest.TestCase):
 
 class ChangeEmailTests(TempDatabaseTestCase):
     def test_settings_refuses_a_malformed_email(self) -> None:
-        from src.ui.settings_page import _change_email
+        from src.services.accounts import change_email
 
         db = database.get_db()
         try:
@@ -81,7 +81,7 @@ class ChangeEmailTests(TempDatabaseTestCase):
         finally:
             db.close()
 
-        ok, message = _change_email("u1", "correct-horse", "not-an-email")
+        ok, message = change_email("u1", "correct-horse", "not-an-email")
 
         self.assertFalse(ok)
         self.assertEqual(message, email_problem("not-an-email"))
@@ -131,11 +131,6 @@ class ScopedDeleteTests(TempDatabaseTestCase):
         with mock.patch.object(my_analyses_page, "get_session_user", return_value=None):
             self.assertEqual(my_analyses_page._delete_ids(["a-mine"]), 0)
         self.assertEqual(self._ids(), {"a-mine"})
-
-    def test_cv_and_comparison_deletes_filter_on_the_owner(self) -> None:
-        for page, model in (("my_cvs_page", "CV"), ("my_comparisons_page", "Comparison")):
-            source = (_REPO_ROOT / "src" / "ui" / f"{page}.py").read_text(encoding="utf-8")
-            self.assertIn(f"{model}.user_id == owner_id", source, page)
 
 
 class ScoreColourTests(unittest.TestCase):

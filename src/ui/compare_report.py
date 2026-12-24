@@ -2,18 +2,22 @@
 
 import csv
 import html
+import logging
 from io import StringIO
 from typing import Any
 
 import streamlit as st
 import streamlit.components.v1 as components
 
+from src.services import records
 from src.services.scoring_constants import issue_tier, score_tier
 from src.ui.app_utils import (
     _clear_comparison_run_artifacts,
     _nav_link_attrs,
     _save_report_snapshot_from_data,
 )
+
+_logger = logging.getLogger(__name__)
 
 
 def _autosave_comparison(
@@ -34,30 +38,16 @@ def _autosave_comparison(
     if not user or not rows:
         return None
     try:
-        from src.database import Comparison, get_db
-
-        top_row = rows[0] if rows else {}
-        top_score = float(top_row.get("Final Score", 0) or 0)
-        top_name = str(top_row.get("Resume", "") or "")
-        db = get_db()
-        try:
-            record = Comparison(
-                user_id=user["id"],
-                job_description=job_description or "",
-                rows=rows,
-                errors=list(errors or []),
-                warnings=list(warnings or []),
-                resume_count=len(rows),
-                top_score=top_score,
-                top_resume_name=top_name,
-            )
-            db.add(record)
-            db.commit()
-            db.refresh(record)
-            return str(record.id)
-        finally:
-            db.close()
+        return records.save_comparison(
+            user["id"],
+            job_description=job_description,
+            rows=rows,
+            errors=errors or [],
+            warnings=warnings or [],
+        )
     except Exception:
+        # Saving is best effort: the ranking is still on screen.
+        _logger.exception("Could not save a comparison")
         return None
 
 
@@ -69,31 +59,22 @@ def _load_saved_comparison_into_session(comparison_id: str) -> bool:
     if not user:
         return False
     try:
-        from src.database import Comparison, get_db
-
-        db = get_db()
-        try:
-            record = (
-                db.query(Comparison)
-                .filter(Comparison.id == comparison_id, Comparison.user_id == user["id"])
-                .first()
-            )
-            if not record:
-                return False
-            st.session_state["comparison_results"] = list(record.rows or [])
-            st.session_state["comparison_errors"] = list(record.errors or [])
-            st.session_state["comparison_warnings"] = list(record.warnings or [])
-            st.session_state["comparison_attempted"] = True
-            st.session_state["compare_jd"] = record.job_description or ""
-            # No signature stored — treat as "fresh load" so the form's stale-
-            # detection won't immediately wipe it on first nav back to the form.
-            st.session_state.pop("comparison_signature", None)
-            st.session_state["scroll_compare_report_to_top"] = True
-            return True
-        finally:
-            db.close()
+        record = records.get_comparison(user["id"], comparison_id)
     except Exception:
+        _logger.exception("Could not load a saved comparison")
         return False
+    if not record:
+        return False
+    st.session_state["comparison_results"] = list(record.rows or [])
+    st.session_state["comparison_errors"] = list(record.errors or [])
+    st.session_state["comparison_warnings"] = list(record.warnings or [])
+    st.session_state["comparison_attempted"] = True
+    st.session_state["compare_jd"] = record.job_description or ""
+    # No signature stored — treat as "fresh load" so the form's stale-
+    # detection won't immediately wipe it on first nav back to the form.
+    st.session_state.pop("comparison_signature", None)
+    st.session_state["scroll_compare_report_to_top"] = True
+    return True
 
 
 def _scroll_to_top_once() -> None:
@@ -147,7 +128,7 @@ def _comparison_rows_to_csv(rows: list[dict[str, object]], ordered_columns: list
     return buffer.getvalue()
 
 
-def _build_top_match_card_html(best: dict[str, object]) -> str:
+def _build_top_match_card_html(best: dict[str, Any]) -> str:
     """Winner card markup (mirrors the homepage ATS Resume Report visual position)."""
     best_score = max(0, min(100, int(best.get("Final Score", 0) or 0)))
     raw_missing = str(best.get("Top Missing Skills", "") or "").strip()

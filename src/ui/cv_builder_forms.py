@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import inspect
 import uuid
+from collections.abc import Mapping
 from datetime import date, datetime
+from typing import Any, Literal
 
 import streamlit as st
 
@@ -14,6 +16,7 @@ from src.ui.cv_builder_constants import PROFICIENCY_OPTIONS
 from src.ui.cv_builder_state import _rerun_resume_builder
 from src.ui.cv_builder_value_utils import _html_escape
 
+_POPOVER_PARAMS: Mapping[str, inspect.Parameter]
 try:
     _POPOVER_PARAMS = inspect.signature(st.popover).parameters
 except Exception:
@@ -128,26 +131,26 @@ def _date_field(
         st.text_input(label, value=display_value, disabled=True, label_visibility="collapsed")
         return
 
-    popover_kwargs: dict[str, object] = {"width": "stretch"}
+    popover_kwargs: dict[str, Any] = {"width": "stretch"}
     if _SUPPORTS_POPOVER_KEY:
         popover_kwargs["key"] = popover_state_key
     if _SUPPORTS_POPOVER_ON_CHANGE:
         popover_kwargs["on_change"] = "rerun"
 
-    popover_host = st
+    make_popover = st.popover
     if not _SUPPORTS_POPOVER_KEY:
         # Legacy fallback: render popover in alternating host containers.
         # Moving the widget to a different host forces remount and closes any open popover.
         slot_a = st.container()
         slot_b = st.container()
         if int(ss.get(popover_nonce_key, 0)) % 2 == 0:
-            popover_host = slot_a
+            make_popover = slot_a.popover
             slot_b.empty()
         else:
-            popover_host = slot_b
+            make_popover = slot_b.popover
             slot_a.empty()
 
-    with popover_host.popover(display_value, **popover_kwargs):
+    with make_popover(display_value, **popover_kwargs):
         with st.container(key=pop_wrap_key):
             if allow_present and current_key:
                 was_current = bool(ss.get(current_prev_key, False))
@@ -173,7 +176,9 @@ def _date_field(
                         m = (r * 3) + c + 1
                         with cols[c]:
                             m_label = _MONTH_ABBR[m - 1]
-                            m_type = "primary" if selected_month == m else "secondary"
+                            m_type: Literal["primary", "secondary"] = (
+                                "primary" if selected_month == m else "secondary"
+                            )
                             if st.button(
                                 m_label, key=f"{storage_key}__m_{m}", type=m_type, width="stretch"
                             ):
@@ -197,7 +202,9 @@ def _date_field(
                                 continue
                             y = years[idx]
                             with cols[c]:
-                                y_type = "primary" if selected_year == y else "secondary"
+                                y_type: Literal["primary", "secondary"] = (
+                                    "primary" if selected_year == y else "secondary"
+                                )
                                 if st.button(
                                     str(y),
                                     key=f"{storage_key}__y_{y}",
@@ -620,7 +627,7 @@ def _interests_section() -> None:
                 _rerun_resume_builder()
 
 
-# --- CVReviewer middle-panel runtime overrides (v2) ---
+# --- Middle-panel runtime overrides (v2) ---
 def _personal_section() -> None:
     with st.container(key="cvb-personal-inner-card"):
         st.text_input("Full Name", key="cvb_full_name", placeholder="Enter full name")
@@ -718,7 +725,7 @@ def _experience_section() -> None:
         st.session_state.pop(f"cvb_exp_end_{exp_id}__month", None)
         st.session_state.pop(f"cvb_exp_end_{exp_id}__year", None)
         for key in list(st.session_state.keys()):
-            if key.startswith(f"cvb_exp_b_{exp_id}_"):
+            if str(key).startswith(f"cvb_exp_b_{exp_id}_"):
                 st.session_state.pop(key, None)
 
     @safe_callback

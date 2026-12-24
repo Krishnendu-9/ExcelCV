@@ -18,6 +18,8 @@ from reportlab.platypus import (
     TableStyle,
 )
 
+from src.colour import css_hex
+
 TEMPLATES = {
     "classic": {"primary": "#1a1a2e", "accent": "#16213e", "link": "#2980b9", "rule": "#1a1a2e"},
     "modern": {"primary": "#2c7be5", "accent": "#444444", "link": "#2c7be5", "rule": "#2c7be5"},
@@ -45,6 +47,7 @@ def generate_cv_pdf(
     entry_spacing: int = 8,
 ) -> bytes:
     cfg = dict(TEMPLATES.get(template, TEMPLATES["classic"]))
+    accent_color = css_hex(accent_color)
     if accent_color:
         cfg["primary"] = accent_color
         cfg["rule"] = accent_color

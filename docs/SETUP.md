@@ -315,6 +315,15 @@ or calls Gemini. CI runs all of the above, `alembic upgrade head` and `alembic c
 fresh database, `haproxy -c` on the load-balancer config, `docker compose config`, and a
 Docker build.
 
+Coverage counts all of `src`, pages included, and fails below 74% (`fail_under` in
+`pyproject.toml`; 74.6% when it was set, on 2026-12-25). Outside `src/ui` it is about 83%.
+The pages average about 68%, and the gaps sit in the ones that are mostly layout around
+saved records: My Analyses, My CVs, My Comparisons, the comparison report, sign-in and
+Settings are each between 20% and 45%. Their logic has been moved into
+`src/services/records.py` and `src/services/accounts.py`, which `tests/test_records.py`
+covers; what is left in those pages is widgets. mypy checks every module with no
+exceptions.
+
 Streamlit's AppTest drives the pages in-process but runs no CSS or JavaScript, so it
 cannot see layout. For that there is a browser check, run by hand against a running app
 (best without a Gemini key, since it runs two analyses):

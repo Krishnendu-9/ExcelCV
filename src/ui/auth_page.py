@@ -1127,8 +1127,8 @@ def _render_sign_in_register(col, t: dict) -> None:
                         st.error(email_problem(reg_email))
                     else:
                         user, err = create_user(full_name, reg_email, reg_pass)
-                        if err:
-                            st.error(err)
+                        if err or user is None:
+                            st.error(err or "Could not create the account. Please try again.")
                         else:
                             st.session_state["ui_toast"] = {
                                 "message": "Account created successfully.",

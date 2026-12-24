@@ -77,26 +77,14 @@ def _app():
         st.write("Another page")
 
 
-class _FakeDb:
-    """Answers the builder's one query, CV by id, from a dict."""
+class _FakeRecords:
+    """Stands in for src.services.records: the builder's one lookup, CV by id, from a dict."""
 
     def __init__(self, records):
-        self.records, self.wanted = records, None
+        self.records = records
 
-    def query(self, _model):
-        return self
-
-    def filter(self, *conditions):
-        for cond in conditions:
-            if getattr(cond.left, "key", None) == "id":
-                self.wanted = cond.right.value
-        return self
-
-    def first(self):
-        return self.records.get(self.wanted)
-
-    def close(self):
-        pass
+    def get_cv(self, _user_id, cv_id):
+        return self.records.get(cv_id)
 
 
 class BuilderStateNavigationTests(unittest.TestCase):
@@ -109,7 +97,7 @@ class BuilderStateNavigationTests(unittest.TestCase):
         }
         user = {"id": "u1", "email": "u@example.com", "full_name": "U"}
         for name, value in (
-            ("get_db", lambda: _FakeDb(records)),
+            ("records", _FakeRecords(records)),
             ("get_session_user", lambda: user),
         ):
             patcher = mock.patch.object(cv_builder_page, name, value)

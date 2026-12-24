@@ -7,7 +7,7 @@ outlive the account until their window ran out.
 
 from src import database, rate_limit
 from src.database import RateLimitCounter, User
-from src.ui.settings_page import _delete_account
+from src.services.accounts import delete_account
 from tests.temp_db import TempDatabaseTestCase, ensure_user
 
 _LIMIT = rate_limit.Limit(5, 900)
@@ -40,7 +40,7 @@ class AccountDeletionTests(TempDatabaseTestCase):
         for key in gone + kept:
             rate_limit.hit(key, _LIMIT)
 
-        ok, _message = _delete_account("u-gone")
+        ok, _message = delete_account("u-gone")
 
         self.assertTrue(ok)
         self.assertEqual(_keys(), set(kept))

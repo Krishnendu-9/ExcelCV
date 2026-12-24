@@ -41,12 +41,6 @@ def _state_secret() -> str:
     return _app_config.require_strong_secret(os.environ.get("SESSION_SECRET"), "SESSION_SECRET")
 
 
-# Backward-compatible module exports used by older imports (for example auth_page).
-GOOGLE_CLIENT_ID = _google_client_id()
-GOOGLE_CLIENT_SECRET = _google_client_secret()
-GOOGLE_REDIRECT_URI = _google_redirect_uri()
-
-
 def is_google_oauth_configured() -> bool:
     return bool(_google_client_id() and _google_client_secret())
 

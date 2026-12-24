@@ -4,6 +4,10 @@ on:
   push:
   pull_request:
 
+# Both jobs only read the repository.
+permissions:
+  contents: read
+
 jobs:
   checks:
     # Pinned, not ubuntu-latest: GitHub is moving ubuntu-latest from 24.04 to 26.04
